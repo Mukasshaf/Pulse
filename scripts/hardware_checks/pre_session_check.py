@@ -7,7 +7,7 @@ three checks:
 
     GSR contact    — 90th-percentile gsr_raw > 80 (starting threshold, see note)
     PPG waveform   — ≥6 peaks detected AND all IBIs in 300–2000ms physiological range
-    IMU sanity     — max(|acc_x|, |acc_y|, |acc_z|) > 1000 (I2C connectivity check)
+    IMU sanity     — median/spread sanity: max |median ACC| > 1000, not pinned at int16 limits (32767), and active spread
 
 Prints PASS / FAIL per check (not just an overall verdict) so the operator
 knows which sensor to fix.
@@ -22,7 +22,7 @@ Exit codes:
 
 Usage:
     uv run python pre_session_check.py --subject HW05
-    uv run python pre_session_check.py --subject HW05 --port COM5 --duration 18
+    uv run python pre_session_check.py --subject HW05 --port /dev/ttyUSB0 --duration 18
 
 NOTE on GSR threshold:
     The 80 ADC threshold is derived from one operator observation (bad strap
@@ -55,7 +55,7 @@ sys.path.insert(0, str(_ROOT / "src"))
 from preprocess import clean_bvp, detect_peaks
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-DEFAULT_PORT     = "COM9"
+DEFAULT_PORT     = "/dev/ttyUSB0" if sys.platform.startswith("linux") else "COM9"
 DEFAULT_BAUD     = 115200
 DEFAULT_DURATION = 18.0   # seconds of streaming for the pre-check
 HW_FS: float     = 1000.0 / 15.0  # 66.6667 Hz
@@ -65,7 +65,10 @@ GSR_P90_MIN      = 80     # 90th-percentile gsr_raw must exceed this for skin co
 PPG_MIN_PEAKS    = 6      # minimum peaks in the 18s window for a valid waveform
 PPG_IBI_MIN_MS   = 300.0  # physiological IBI lower bound (200 BPM max)
 PPG_IBI_MAX_MS   = 2000.0 # physiological IBI upper bound (30 BPM min)
-IMU_MIN_ABS      = 1000   # at least one ACC axis absolute value must exceed this at rest
+IMU_MIN_ABS      = 1000   # at least one ACC axis absolute median must exceed this at rest (gravity)
+IMU_MIN_SPREAD   = 5.0    # minimum peak-to-peak spread on each axis to confirm sensor is alive
+INT16_MAX        = 32767  # maximum signed 16-bit integer
+INT16_MIN        = -32768 # minimum signed 16-bit integer
 
 # Firmware column order (from serial_reader.py)
 FIELD_NAMES = ["sample_idx", "timestamp_ms", "pulse_raw", "gsr_raw", "acc_x", "acc_y", "acc_z"]
@@ -83,6 +86,14 @@ def _stream_samples(port: str, baud: int, duration: float) -> list[dict]:
     start = time.monotonic()
 
     with serial.Serial(port, baud, timeout=1.0) as ser:
+        if hasattr(ser, "reset_input_buffer"):
+            ser.reset_input_buffer()
+        time.sleep(1.0)
+        if hasattr(ser, "reset_input_buffer"):
+            ser.reset_input_buffer()
+        for _ in range(5):
+            ser.readline()
+
         print(f"  Streaming from {port} for {duration:.0f}s ...", end="", flush=True)
         while time.monotonic() - start < duration:
             raw = ser.readline()
@@ -157,19 +168,60 @@ def check_ppg(samples: list[dict]) -> tuple[bool, str]:
 
 
 def check_imu(samples: list[dict]) -> tuple[bool, str]:
-    """IMU sanity check: max absolute ACC value > IMU_MIN_ABS (connectivity, not motion)."""
-    max_abs = max(
-        max(abs(s["acc_x"]), abs(s["acc_y"]), abs(s["acc_z"]))
-        for s in samples
+    """
+    IMU sanity check: verifies MPU6050 connectivity, valid non-pinned values,
+    and physiological/physical variation over the window.
+    """
+    if not samples:
+        return False, "FAIL  No samples collected."
+
+    ax = np.array([s["acc_x"] for s in samples], dtype=float)
+    ay = np.array([s["acc_y"] for s in samples], dtype=float)
+    az = np.array([s["acc_z"] for s in samples], dtype=float)
+
+    med_x = float(np.median(ax))
+    med_y = float(np.median(ay))
+    med_z = float(np.median(az))
+
+    spread_x = float(np.ptp(ax))
+    spread_y = float(np.ptp(ay))
+    spread_z = float(np.ptp(az))
+
+    # 1. Pinned at int16 rail check (e.g. S09 passing with 32767 on an open/saturated bus)
+    pinned = (
+        abs(med_x) >= INT16_MAX or abs(med_y) >= INT16_MAX or abs(med_z) >= INT16_MAX
+        or np.any(ax >= INT16_MAX) or np.any(ay >= INT16_MAX) or np.any(az >= INT16_MAX)
+        or np.any(ax <= INT16_MIN) or np.any(ay <= INT16_MIN) or np.any(az <= INT16_MIN)
     )
-    ok = max_abs > IMU_MIN_ABS
-    if ok:
-        return True, f"PASS  max |ACC| = {max_abs}  (threshold > {IMU_MIN_ABS})"
-    else:
+    if pinned:
+        max_val = int(max(np.max(np.abs(ax)), np.max(np.abs(ay)), np.max(np.abs(az))))
         return False, (
-            f"FAIL  max |ACC| = {max_abs}  (threshold > {IMU_MIN_ABS})\n"
+            f"FAIL  IMU values pinned at int16 rail (max |ACC| = {max_val}, limit = {INT16_MAX})\n"
+            "       → Sensor saturated or I2C bus error — check MPU6050 wiring."
+        )
+
+    # 2. Spread / variation check (must not be flatlined / dead sensor)
+    min_spread = min(spread_x, spread_y, spread_z)
+    if min_spread < IMU_MIN_SPREAD:
+        return False, (
+            f"FAIL  IMU has no variation (spreads: x={spread_x:.0f}, y={spread_y:.0f}, z={spread_z:.0f}, "
+            f"min required >= {IMU_MIN_SPREAD:.0f})\n"
+            "       → Sensor frozen or flatlined — check MPU6050 connection."
+        )
+
+    # 3. Connectivity check: at rest, earth gravity (~16384 LSB) must register on at least one axis
+    max_median_abs = max(abs(med_x), abs(med_y), abs(med_z))
+    if max_median_abs <= IMU_MIN_ABS:
+        return False, (
+            f"FAIL  max |median ACC| = {max_median_abs:.0f}  (threshold > {IMU_MIN_ABS})\n"
             "       → MPU6050 not responding as expected — check I2C wiring (GPIO21/22)."
         )
+
+    return True, (
+        f"PASS  med=({med_x:.0f}, {med_y:.0f}, {med_z:.0f})  "
+        f"spread=({spread_x:.0f}, {spread_y:.0f}, {spread_z:.0f})  "
+        f"max |med|={max_median_abs:.0f}"
+    )
 
 
 # ── Override logging ──────────────────────────────────────────────────────────
@@ -266,7 +318,7 @@ def run_checks(subject: str, port: str, baud: int, duration: float) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pulse pre-session sensor quality check")
     parser.add_argument("--subject",  required=True, help="Subject ID (e.g. HW05)")
-    parser.add_argument("--port",     default=DEFAULT_PORT, help="Serial port (default: COM3)")
+    parser.add_argument("--port",     default=DEFAULT_PORT, help="Serial port (default: COM9 or /dev/ttyUSB0)")
     parser.add_argument("--baud",     default=DEFAULT_BAUD, type=int)
     parser.add_argument("--duration", default=DEFAULT_DURATION, type=float,
                         help="Streaming duration in seconds (default: 18)")

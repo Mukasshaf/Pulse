@@ -3,9 +3,9 @@ run_session.py — Per-subject session orchestrator.
 
 One command per subject, start to finish:
     1. Pre-session sensor quality gate (pre_session_check.py)
-    2. Serial capture + game engine launched simultaneously (decoupled, no IPC)
-    3. Wait for game engine to exit cleanly
-    4. Stop serial capture (SIGINT)
+    2. Serial capture + game engine launched simultaneously (single port owner, localhost UDP feed)
+    3. Watch both recorder and game PIDs; abort if recorder fails
+    4. Stop serial capture cleanly
     5. Align sensor CSV with game event log (align_signals.py)
     6. Extract per-subject domain features (per_subject_features.py)
     7. Generate individual radar chart and summary markdown report
@@ -13,7 +13,7 @@ One command per subject, start to finish:
 
 Usage:
     uv run python run_session.py --subject HW05
-    uv run python run_session.py --subject HW05 --port COM5
+    uv run python run_session.py --subject HW05 --port /dev/ttyUSB0
     uv run python run_session.py --subject HW05 --no-check          # skip pre-session gate
     uv run python run_session.py --subject HW05 --fast-baseline     # 10s baseline (testing only)
     uv run python run_session.py --subject HW05 --no-fullscreen     # windowed game
@@ -51,8 +51,9 @@ from per_subject_features import (
 )
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-DEFAULT_PORT = "COM9"
+DEFAULT_PORT = "/dev/ttyUSB0" if sys.platform.startswith("linux") else "COM9"
 DEFAULT_BAUD = 115200
+DEFAULT_UDP_PORT = 5087
 SUBJECT_COLORS = [
     "#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd",
     "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
@@ -74,9 +75,7 @@ def _stop_process(proc: subprocess.Popen, name: str, timeout: float = 8.0) -> No
     """Terminate a subprocess and wait for it to exit.
 
     Uses proc.terminate() on all platforms (TerminateProcess on Windows,
-    SIGTERM on POSIX).  CTRL_C_EVENT was used previously but silently fails
-    on Windows unless the process was spawned with CREATE_NEW_PROCESS_GROUP.
-    proc.terminate() is unconditional and always works.
+    SIGTERM on POSIX).
     """
     if proc.poll() is not None:
         return   # already exited
@@ -96,9 +95,8 @@ def _stop_process(proc: subprocess.Popen, name: str, timeout: float = 8.0) -> No
             proc.kill()
             proc.wait(timeout=3.0)
         except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
-            pass   # nothing more we can do; data is already flushed to disk
+            pass
     except (KeyboardInterrupt, OSError):
-        # If the operator hits Ctrl+C during cleanup, absorb it — data is safe
         pass
 
 
@@ -117,9 +115,15 @@ def step_pre_check(subject: str, port: str, baud: int) -> bool:
     return result.returncode == 0
 
 
-def step_launch_capture(subject: str, port: str, baud: int, ts: str) -> tuple[subprocess.Popen, Path]:
+def step_launch_capture(
+    subject: str,
+    port: str,
+    baud: int,
+    ts: str,
+    udp_port: int = DEFAULT_UDP_PORT,
+) -> tuple[subprocess.Popen, Path]:
     """Launch serial_reader.py in the background. Returns (proc, raw_csv_path)."""
-    raw_dir  = _ROOT / "outputs" / "raw"
+    raw_dir = _ROOT / "outputs" / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
 
     # serial_reader writes its own timestamped filename; we match it by ts
@@ -130,23 +134,30 @@ def step_launch_capture(subject: str, port: str, baud: int, ts: str) -> tuple[su
         "--port", port,
         "--baud", str(baud),
         "--out-dir", str(raw_dir),
+        "--udp-port", str(udp_port),
     )
     proc = subprocess.Popen(
         cmd,
         cwd=str(_ROOT),
-        # Keep stdout/stderr connected so the operator can see live row counts
     )
     print(f"  Serial capture started (PID {proc.pid})")
     print(f"  Writing to: outputs/raw/  (timestamped by serial_reader)")
+    print(f"  Broadcasting live samples over localhost UDP {udp_port}")
     time.sleep(1.0)   # let the port open before the game starts
     return proc, raw_csv
 
 
-def step_launch_game(subject: str, fast_baseline: bool, fullscreen: bool) -> subprocess.Popen:
+def step_launch_game(
+    subject: str,
+    fast_baseline: bool,
+    fullscreen: bool,
+    udp_port: int = DEFAULT_UDP_PORT,
+) -> subprocess.Popen:
     """Launch the game engine. Returns process handle to wait on."""
     cmd = _uv_run(
         "-m", "src.game.main",
         "--subject", subject,
+        "--bridge-udp-port", str(udp_port),
     )
     if fast_baseline:
         cmd.append("--fast-baseline")
@@ -318,8 +329,10 @@ def main() -> None:
     parser.add_argument("--subject",       required=True,  help="Subject ID (e.g. S05)")
     parser.add_argument("--port",          default=DEFAULT_PORT, help="Serial port")
     parser.add_argument("--baud",          default=DEFAULT_BAUD, type=int)
+    parser.add_argument("--udp-port",      default=DEFAULT_UDP_PORT, type=int,
+                        help="UDP port for localhost live feed")
     parser.add_argument("--no-check",      action="store_true",
-                        help="Skip pre-session sensor quality check").
+                        help="Skip pre-session sensor quality check")
     parser.add_argument("--fast-baseline", action="store_true",
                         help="Reduce baseline calibration to 10s (testing only)")
     parser.add_argument("--no-fullscreen", action="store_true",
@@ -343,21 +356,45 @@ def main() -> None:
     else:
         print("\n── Step 1: Pre-Session Sensor Check  [SKIPPED via --no-check] ──")
 
-    # Step 2: Launch capture + game simultaneously
+    # Step 2: Launch capture + game simultaneously (Fix 1: Single port owner with localhost UDP feed)
     print("\n── Step 2: Session Recording ─────────────────────────────")
-    sensor_proc, raw_csv = step_launch_capture(subject, args.port, args.baud, ts)
-    game_proc  = step_launch_game(subject, args.fast_baseline, not args.no_fullscreen)
+    sensor_proc, raw_csv = step_launch_capture(subject, args.port, args.baud, ts, udp_port=args.udp_port)
+    game_proc  = step_launch_game(subject, args.fast_baseline, not args.no_fullscreen, udp_port=args.udp_port)
 
     print(f"\n  Session in progress. Waiting for game engine to complete...")
     print(f"  (Do not close this terminal - it will proceed automatically when the game exits.)\n")
 
+    # Fix 3: Watch both recorder PID and game PID. Abort if recorder dies.
+    recorder_failed = False
     try:
-        game_proc.wait()   # blocks until game engine exits cleanly
+        while True:
+            game_code = game_proc.poll()
+            if game_code is not None:
+                # Game engine finished
+                break
+
+            sensor_code = sensor_proc.poll()
+            if sensor_code is not None:
+                print(
+                    f"\n  [ERROR] Serial recorder process (PID {sensor_proc.pid}) died prematurely "
+                    f"with exit code {sensor_code} while game engine is still running!"
+                )
+                recorder_failed = True
+                _stop_process(game_proc, "game engine")
+                break
+
+            time.sleep(0.5)
+
     except KeyboardInterrupt:
         print("\n  Session interrupted by operator. Stopping both processes...")
         _stop_process(game_proc, "game engine")
     finally:
         _stop_process(sensor_proc, "serial capture")
+
+    if recorder_failed:
+        print(f"\n[FAIL] Session aborted: sensor recorder died during the session.")
+        print(f"       Session marked as failed. Data is invalid and not used.")
+        sys.exit(1)
 
     print(f"\n  Game engine exited. Proceeding to post-processing...")
 

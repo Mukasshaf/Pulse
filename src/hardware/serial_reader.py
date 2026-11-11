@@ -1,6 +1,7 @@
 """
 serial_reader.py -- reads live ESP32 sensor stream over serial USB,
-validates rows on arrival, and writes a timestamped CSV.
+validates rows on arrival, writes a timestamped CSV, and sends samples
+over localhost UDP to the Pulse game engine.
 
 Hardware CSV schema (firmware output):
     sample_idx, timestamp_ms, pulse_raw, gsr_raw, acc_x, acc_y, acc_z
@@ -23,6 +24,7 @@ Row validation:
 
 import csv
 import logging
+import socket
 import sys
 import time
 from datetime import datetime
@@ -34,10 +36,12 @@ except ImportError:
     serial = None   # allow import without pyserial for testing
 
 # --- Configuration ---
-DEFAULT_PORT     = "COM9"
+DEFAULT_PORT     = "/dev/ttyUSB0" if sys.platform.startswith("linux") else "COM9"
 DEFAULT_BAUD     = 115200
 DEFAULT_TIMEOUT  = 1.0          # seconds
 DEFAULT_OUT_DIR  = "raw"
+DEFAULT_UDP_HOST = "127.0.0.1"
+DEFAULT_UDP_PORT = 5087
 
 # Expected field order from firmware
 FIELD_NAMES = [
@@ -98,10 +102,13 @@ def read_serial(
     baud:     int   = DEFAULT_BAUD,
     out_dir:  str   = DEFAULT_OUT_DIR,
     duration: float | None = None,
+    udp_host: str   = DEFAULT_UDP_HOST,
+    udp_port: int   = DEFAULT_UDP_PORT,
 ) -> Path:
     """
     Open serial port, read rows until duration (s) elapses or KeyboardInterrupt.
     Writes validated rows to a timestamped CSV in out_dir.
+    Broadcasts validated samples to (udp_host, udp_port) over UDP for the game engine.
     Returns path to the output CSV.
     """
     if serial is None:
@@ -114,7 +121,7 @@ def read_serial(
     session_ts  = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     csv_path    = out_path / f"recorded_{session_ts}.csv"
 
-    logger.info(f"Opening {port} at {baud} baud")
+    logger.info(f"Opening {port} at {baud} baud (UDP feed -> {udp_host}:{udp_port})")
     logger.info(f"Output -> {csv_path}")
 
     total_rows    = 0
@@ -124,71 +131,102 @@ def read_serial(
     last_ts_ms    = None
     start_time    = time.monotonic()
 
-    with serial.Serial(port, baud, timeout=DEFAULT_TIMEOUT) as ser, \
-         open(csv_path, "w", newline="", encoding="utf-8") as fh:
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-        writer = csv.DictWriter(fh, fieldnames=OUTPUT_FIELDNAMES)
-        writer.writeheader()
+    try:
+        with serial.Serial(port, baud, timeout=DEFAULT_TIMEOUT) as ser, \
+             open(csv_path, "w", newline="", encoding="utf-8") as fh:
 
-        logger.info("Recording started -- Ctrl+C to stop")
+            # Fix 2: Reset input buffer, wait ~2 seconds for DTR reset to settle,
+            # then discard the first few lines to clear partial data left by bootloader.
+            logger.info("Initializing serial port and clearing DTR reset transients...")
+            if hasattr(ser, "reset_input_buffer"):
+                ser.reset_input_buffer()
+            time.sleep(2.0)
+            if hasattr(ser, "reset_input_buffer"):
+                ser.reset_input_buffer()
+            for _ in range(5):
+                ser.readline()
 
-        try:
-            while True:
-                if duration is not None and time.monotonic() - start_time >= duration:
-                    break
+            writer = csv.DictWriter(fh, fieldnames=OUTPUT_FIELDNAMES)
+            writer.writeheader()
 
-                raw = ser.readline()
-                if not raw:
-                    continue
+            logger.info("Recording started -- Ctrl+C to stop")
 
-                # Arrival timestamp (Unix ms) -- before any processing
-                unix_ts_ms = int(time.time() * 1000)
+            try:
+                while True:
+                    if duration is not None and time.monotonic() - start_time >= duration:
+                        break
 
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith("#"):
-                    continue   # skip header / comment lines from firmware
+                    raw = ser.readline()
+                    if not raw:
+                        continue
 
-                row = _validate_row(line)
-                if row is None:
-                    rejected_rows += 1
-                    logger.warning(f"REJECTED malformed row [{rejected_rows}]: {line!r}")
-                    continue
+                    # Arrival timestamp (Unix ms) -- before any processing
+                    unix_ts_ms = int(time.time() * 1000)
 
-                # --- sample_idx gap detection ---
-                if last_idx is not None:
-                    diff = row["sample_idx"] - last_idx
-                    if diff != 1:
-                        gap_events += 1
-                        missed = diff - 1 if diff > 1 else "?"
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line or line.startswith("#"):
+                        continue   # skip header / comment lines from firmware
+
+                    row = _validate_row(line)
+                    if row is None:
+                        rejected_rows += 1
+                        logger.warning(f"REJECTED malformed row [{rejected_rows}]: {line!r}")
+                        continue
+
+                    # --- sample_idx gap detection ---
+                    if last_idx is not None:
+                        diff = row["sample_idx"] - last_idx
+                        if diff != 1:
+                            gap_events += 1
+                            missed = diff - 1 if diff > 1 else "?"
+                            logger.warning(
+                                f"GAP: sample_idx jumped {last_idx}->{row['sample_idx']} "
+                                f"(gap_event #{gap_events}, ~{missed} missed sample(s))"
+                            )
+                    last_idx = row["sample_idx"]
+
+                    # --- timestamp_ms monotonicity ---
+                    if last_ts_ms is not None and row["timestamp_ms"] < last_ts_ms:
                         logger.warning(
-                            f"GAP: sample_idx jumped {last_idx}->{row['sample_idx']} "
-                            f"(gap_event #{gap_events}, ~{missed} missed sample(s))"
+                            f"BACKWARDS timestamp: {last_ts_ms} -> {row['timestamp_ms']}"
                         )
-                last_idx = row["sample_idx"]
+                    last_ts_ms = row["timestamp_ms"]
 
-                # --- timestamp_ms monotonicity ---
-                if last_ts_ms is not None and row["timestamp_ms"] < last_ts_ms:
-                    logger.warning(
-                        f"BACKWARDS timestamp: {last_ts_ms} -> {row['timestamp_ms']}"
+                    # --- Write row (with unix_ts_ms injected) ---
+                    out_row = dict(row)
+                    out_row["unix_ts_ms"] = unix_ts_ms
+                    writer.writerow(out_row)
+                    fh.flush()
+
+                    # --- Broadcast row to localhost UDP feed for game engine ---
+                    udp_line = (
+                        f"{row['sample_idx']},{row['timestamp_ms']},{unix_ts_ms},"
+                        f"{row['pulse_raw']},{row['gsr_raw']},"
+                        f"{row['acc_x']},{row['acc_y']},{row['acc_z']}\n"
                     )
-                last_ts_ms = row["timestamp_ms"]
+                    try:
+                        udp_sock.sendto(udp_line.encode("utf-8"), (udp_host, udp_port))
+                    except OSError:
+                        pass
 
-                # --- Write row (with unix_ts_ms injected) ---
-                out_row = dict(row)
-                out_row["unix_ts_ms"] = unix_ts_ms
-                writer.writerow(out_row)
-                fh.flush()
+                    total_rows += 1
+                    if total_rows % 1000 == 0:
+                        elapsed = time.monotonic() - start_time
+                        logger.info(
+                            f"{total_rows} rows  |  {elapsed:.1f}s  |  "
+                            f"{rejected_rows} rejected  |  {gap_events} gap events"
+                        )
 
-                total_rows += 1
-                if total_rows % 1000 == 0:
-                    elapsed = time.monotonic() - start_time
-                    logger.info(
-                        f"{total_rows} rows  |  {elapsed:.1f}s  |  "
-                        f"{rejected_rows} rejected  |  {gap_events} gap events"
-                    )
+            except KeyboardInterrupt:
+                logger.info("Recording stopped by user")
 
-        except KeyboardInterrupt:
-            logger.info("Recording stopped by user")
+    finally:
+        try:
+            udp_sock.close()
+        except OSError:
+            pass
 
     elapsed = time.monotonic() - start_time
     logger.info(
@@ -202,11 +240,15 @@ def read_serial(
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Pulse ESP32 serial reader")
-    parser.add_argument("--port",     default=DEFAULT_PORT,  help="Serial port (default: COM3)")
+    parser.add_argument("--port",     default=DEFAULT_PORT,  help="Serial port (default: COM9 or /dev/ttyUSB0)")
     parser.add_argument("--baud",     default=DEFAULT_BAUD,  type=int)
     parser.add_argument("--out-dir",  default=DEFAULT_OUT_DIR)
     parser.add_argument("--duration", default=None, type=float,
                         help="Recording duration in seconds (omit for manual stop)")
+    parser.add_argument("--udp-host", default=DEFAULT_UDP_HOST,
+                        help="UDP host for localhost game feed (default: 127.0.0.1)")
+    parser.add_argument("--udp-port", default=DEFAULT_UDP_PORT, type=int,
+                        help="UDP port for localhost game feed (default: 5087)")
     args = parser.parse_args()
 
     read_serial(
@@ -214,4 +256,6 @@ if __name__ == "__main__":
         baud=args.baud,
         out_dir=args.out_dir,
         duration=args.duration,
+        udp_host=args.udp_host,
+        udp_port=args.udp_port,
     )

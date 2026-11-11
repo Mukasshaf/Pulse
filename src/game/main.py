@@ -23,7 +23,11 @@ from src.game.constants import (
 )
 from src.game.engine import GameEngine, SessionConfig
 from src.game.engine_state import session_output_dir
-from src.game.sensor_bridge import create_bridge
+from src.game.sensor_bridge import (
+    DEFAULT_UDP_HOST,
+    DEFAULT_UDP_PORT,
+    create_bridge,
+)
 
 SENSOR_RECORDING_NAME: str = "sensor_stream.csv"
 
@@ -36,6 +40,8 @@ class BridgeOptions:
     port: str | None
     source: Path | None
     follow: bool
+    udp_host: str = DEFAULT_UDP_HOST
+    udp_port: int = DEFAULT_UDP_PORT
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -88,7 +94,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--bridge",
         choices=["auto", "serial", "stub", "replay"],
         default="auto",
-        help="Sensor bridge: auto = ESP32 if it answers, else stub; serial = require the ESP32; "
+        help="Sensor bridge: auto = ESP32 localhost feed if available, else stub; serial = require live feed; "
         "replay = feed from a recorded CSV; stub = no telemetry",
     )
     parser.add_argument(
@@ -107,6 +113,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--bridge-follow",
         action="store_true",
         help="With --bridge replay: tail a CSV that serial_reader.py is writing (it keeps the port)",
+    )
+    parser.add_argument(
+        "--bridge-udp-host",
+        type=str,
+        default=DEFAULT_UDP_HOST,
+        help="Localhost address for live UDP sensor feed",
+    )
+    parser.add_argument(
+        "--bridge-udp-port",
+        type=int,
+        default=DEFAULT_UDP_PORT,
+        help="Localhost port for live UDP sensor feed",
     )
     return parser
 
@@ -146,7 +164,14 @@ def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptio
         min_active_epoch_s=0 if args.no_exposure_floor else MIN_ACTIVE_EPOCH_S,
         inter_domain_rest_s=float(INTER_DOMAIN_REST_EXTENDED_S if args.extended_rest else INTER_DOMAIN_REST_S),
     )
-    bridge = BridgeOptions(mode=args.bridge, port=args.bridge_port, source=args.bridge_source, follow=args.bridge_follow)
+    bridge = BridgeOptions(
+        mode=args.bridge,
+        port=args.bridge_port,
+        source=args.bridge_source,
+        follow=args.bridge_follow,
+        udp_host=args.bridge_udp_host,
+        udp_port=args.bridge_udp_port,
+    )
     return (config, bridge)
 
 
@@ -167,6 +192,8 @@ def main() -> None:
             source=bridge_options.source,
             follow=bridge_options.follow,
             record_path=session_output_dir(config) / SENSOR_RECORDING_NAME,
+            host=bridge_options.udp_host,
+            udp_port=bridge_options.udp_port,
         )
     except PulseEngineError as exc:
         print(f"PulseEngineError occurred: {exc}", file=sys.stderr)
