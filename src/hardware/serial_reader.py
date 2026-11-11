@@ -129,7 +129,6 @@ def read_serial(
     gap_events    = 0
     last_idx      = None
     last_ts_ms    = None
-    start_time    = time.monotonic()
 
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -152,6 +151,7 @@ def read_serial(
             writer.writeheader()
 
             logger.info("Recording started -- Ctrl+C to stop")
+            start_time = time.monotonic()
 
             try:
                 while True:
@@ -208,8 +208,9 @@ def read_serial(
                     )
                     try:
                         udp_sock.sendto(udp_line.encode("utf-8"), (udp_host, udp_port))
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        if total_rows == 0:
+                            logger.warning(f"UDP sendto error: {exc}")
 
                     total_rows += 1
                     if total_rows % 1000 == 0:
