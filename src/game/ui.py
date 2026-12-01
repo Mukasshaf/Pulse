@@ -9,4 +9,4 @@ __all__ = ["UIRenderer"]
 
 
 class UIRenderer(UIDomainSkins, UIScreens, UIPostWait):
-    """Master rendering subsystem responsible for frame composition and presentation."""
+    pass

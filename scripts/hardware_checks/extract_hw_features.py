@@ -1,3 +1,4 @@
+"""Extract and normalize windowed features from labeled hardware CSV captures."""
 import sys
 import os
 from pathlib import Path
@@ -42,31 +43,26 @@ def main():
     raw_dir = Path("data/hardware/raw")
     out_dir = Path("outputs/features/hw")
     out_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Process each subject directory inside data/hardware/raw
+
     for subject_dir in sorted(raw_dir.iterdir()):
         if not subject_dir.is_dir():
             continue
-            
-        # Find the recorded_*.csv and condition_log_*.csv dynamically
+
         try:
             csv_path = next(subject_dir.glob("recorded*.csv"))
             log_path = next(subject_dir.glob("condition_log*.csv"))
         except StopIteration:
             print(f"  SKIP {subject_dir.name} — missing a recorded_*.csv or condition_log*.csv")
             continue
-            
+
         sid = subject_dir.name
         print(f"\n[{sid}] Starting feature extraction...")
-        
+
         try:
-            # 1. Load raw data and align with condition log
             data = load_labeled_hardware_csv(csv_path, log_path, subject_id=sid)
-            
-            # 2. Preprocess (filtering, peak detection, artifacts)
+
             preprocessed = preprocess_hardware_labeled(data)
-            
-            # 3. Extract 60s rolling window features (adaptive artifact threshold)
+
             thresholds_to_try = [0.20, 0.50, 0.80, 1.0]
             df_raw = None
             for thresh in thresholds_to_try:
@@ -76,19 +72,17 @@ def main():
                     if thresh > 0.20:
                         print(f"  [Artifact Rescue] Relaxed artifact_threshold to {thresh} for {sid} to preserve baseline windows.")
                     break
-            
+
             if df_raw is None or df_raw.empty:
                 print(f"  SKIP {sid} — no valid baseline windows after feature extraction (too many artifacts).")
                 continue
-                
-            # 4. Normalize (within-subject z-score based on baseline)
+
             df_norm, _ = normalize_subject(df_raw)
-            
-            # 5. Save the final features (expected format by training scripts)
+
             out_file = out_dir / f"labeled_{sid}_hw.csv"
             df_norm.to_csv(out_file, index=False)
             print(f"  SUCCESS: Saved normalized features to {out_file}")
-            
+
         except Exception as e:
             print(f"  ERROR processing {sid}: {e}")
 

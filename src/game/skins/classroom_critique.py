@@ -21,14 +21,11 @@ FRONT_ROW = 9
 
 
 class ClassroomCritiqueSkin(UIComponents):
-    """Renders the `classroom_critique` decision skin."""
-
     def _draw_skin_classroom_critique(
         self, scenario: Scenario, time_remaining_s: float, selected_index: int | None,
         effects: UIEffectState, mist_runner: MISTRunner | None, bart_runner: BARTRunner | None,
         reward_runner: RewardAccumulator | None, composure_fraction: float | None,
     ) -> bool:
-        """Render classroom_critique simulation skin for public critique before a full cohort."""
         jx, jy = effects.jitter_offset
         final_third = max(0.0, time_remaining_s / float(scenario.decision_duration_s)) <= scenario.drone_trigger_fraction
         left, width = self.MARGIN + jx, self.width - 2 * self.MARGIN
@@ -49,7 +46,6 @@ class ClassroomCritiqueSkin(UIComponents):
         return True
 
     def _draw_classroom_instructor(self, feet: tuple[int, int], final_third: bool, jitter_x: int) -> None:
-        """Draw the standing instructor, the arm that singles the participant out, and the critique it delivers."""
         base_x, base_y = feet
         pygame.draw.line(self.screen, (48, 48, 48), (base_x - 50, base_y), (base_x + 70, base_y), 2)
         self._draw_silhouette(base_x, base_y, 160, shade=52, collar=True)
@@ -59,7 +55,6 @@ class ClassroomCritiqueSkin(UIComponents):
         pygame.draw.circle(self.screen, (72, 72, 72), hand, 5)
         self._draw_text("COURSE INSTRUCTOR", self.font_small, (175, 175, 175), (base_x + 10, base_y + 14), center=True)
 
-        # Speech bubble: dim Rosso frame, full Rosso for the final third
         bubble = pygame.Rect(self.MARGIN + 170 + jitter_x, base_y - 244, self.width - 2 * self.MARGIN - 170, 76)
         frame = COLOR_PRIMARY_ROSSO if final_third else COLOR_PRIMARY_ACTIVE
         pointer = [(bubble.left, bubble.top + 30), (bubble.left, bubble.top + 54), (bubble.left - 30, bubble.top + 66)]
@@ -71,7 +66,6 @@ class ClassroomCritiqueSkin(UIComponents):
         self._draw_text(f'"{CRITIQUE}"', self.font_body, COLOR_TEXT_PRIMARY, (bubble.centerx, bubble.top + 48), center=True, max_width=bubble.width - 40)
 
     def _draw_classroom_audience(self, left: int, top: int, width: int) -> None:
-        """Draw two rows of seated classmates facing the participant: 11 behind, 9 in front."""
         rows = ((BACK_ROW, top + 72, 68, 40), (FRONT_ROW, top + 156, 86, 50))
         for count, base_y, height, shade in rows:
             spacing = width / count

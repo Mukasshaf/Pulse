@@ -1,14 +1,4 @@
-"""align_signals.py -- Post-session alignment bridge.
-
-Joins hardware sensor CSV (from serial_reader.py) and game event CSV
-(from src/game/event_logger.py) on `unix_ts_ms`.
-
-Pipeline contract columns joined:
-    unix_ts_ms, event_type, domain, scenario_id, choice_data
-
-Behavioral columns preserved:
-    key_pressed, option_index, response_time_ms, metadata
-"""
+"""Post-session timestamp alignment joining game events and ESP32 sensor telemetry."""
 from __future__ import annotations
 
 import argparse
@@ -23,22 +13,11 @@ def align_sensor_and_events(
     events_csv_path: Path,
     output_csv_path: Path,
 ) -> int:
-    """Join sensor data rows with concurrent game session events based on unix_ts_ms.
-
-    Args:
-        sensor_csv_path: Path to raw hardware CSV from serial_reader.py
-        events_csv_path: Path to session event log CSV from event_logger.py
-        output_csv_path: Destination path for aligned labeled dataset
-
-    Returns:
-        Number of aligned sensor rows written.
-    """
     if not sensor_csv_path.exists():
         raise FileNotFoundError(f"Sensor CSV not found: {sensor_csv_path}")
     if not events_csv_path.exists():
         raise FileNotFoundError(f"Events CSV not found: {events_csv_path}")
 
-    # Read all events sorted by timestamp
     events: list[dict[str, Any]] = []
     with open(events_csv_path, mode="r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
@@ -53,7 +32,6 @@ def align_sensor_and_events(
 
     events.sort(key=lambda x: x["unix_ts_ms"])
 
-    # Read sensor rows and tag with active scenario/domain state
     rows_written = 0
     output_csv_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -80,7 +58,6 @@ def align_sensor_and_events(
         for s_row in sensor_reader:
             s_ts = int(s_row["unix_ts_ms"])
 
-            # Advance events that occurred before or at this sensor timestamp
             while event_idx < num_events and events[event_idx]["unix_ts_ms"] <= s_ts:
                 ev = events[event_idx]
                 last_event = ev["event_type"]
@@ -107,7 +84,6 @@ def align_sensor_and_events(
 
 
 def main() -> None:
-    """CLI entry point for signal alignment."""
     parser = argparse.ArgumentParser(description="Pulse post-session signal alignment")
     parser.add_argument("--subject", help="Subject ID (e.g., HW01)")
     parser.add_argument("--sensor-csv", type=Path, help="Path to hardware raw sensor CSV")

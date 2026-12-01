@@ -55,8 +55,6 @@ _SCENARIO_STATES: frozenset[EngineState] = frozenset(
 
 @dataclass
 class SessionConfig:
-    """Runtime configuration for a single subject session."""
-
     subject_id: str
     fast_baseline: bool
     fullscreen: bool
@@ -71,13 +69,10 @@ class SessionConfig:
 
 
 def session_output_dir(config: SessionConfig) -> Path:
-    """Return the per-session log directory shared by the event log and the bridge recording."""
     return Path("outputs/game_logs") / f"{config.subject_id}_{config.session_start_unix_ts_ms}"
 
 
 class EngineBase:
-    """Owns engine state, validated transitions, decision entry/exit, and the exposure floors."""
-
     def __init__(
         self,
         config: SessionConfig,
@@ -86,7 +81,6 @@ class EngineBase:
         audio: AudioController | None = None,
         logger: EventLogger | None = None,
     ) -> None:
-        """Initialize engine subsystems, registries, and state machine."""
         self.config: SessionConfig = config
         self.screen: pygame.Surface = screen
         self.renderer: UIRenderer = UIRenderer(screen)
@@ -98,7 +92,6 @@ class EngineBase:
             try:
                 self.audio = AudioController(audio_path)
             except AudioLoadError:
-                # Audio is non-critical; its absence is recorded in the SYNC_PULSE metadata
                 self.audio = None
 
         self.logger: EventLogger = logger if logger is not None else EventLogger(session_output_dir(config), config.subject_id)
@@ -145,7 +138,6 @@ class EngineBase:
         self._rng: random.Random = random.Random(config.random_seed)
 
     def _setup_domains(self) -> list[Domain]:
-        """Construct registry and apply filtering and shuffling."""
         registry = build_domain_registry()
         if self.config.domain_filter is not None:
             domains = [d for d in registry if d.id == self.config.domain_filter]
@@ -157,7 +149,6 @@ class EngineBase:
         return domains
 
     def _shutdown(self) -> None:
-        """Clean shutdown closing audio, the sensor bridge, and logs."""
         self._running = False
         if self.audio is not None:
             self.audio.stop_drone(fade_out_ms=100)
@@ -165,22 +156,18 @@ class EngineBase:
         self.logger.close()
 
     def _now_ms(self) -> int:
-        """Return current epoch timestamp in milliseconds."""
         return int(time.time_ns() // 1_000_000)
 
     def _mono_ms(self) -> int:
-        """Return a monotonic millisecond clock for reaction-time intervals (immune to wall-clock steps)."""
         return time.perf_counter_ns() // 1_000_000
 
     def _event_context(self) -> tuple[str, str]:
-        """Return (domain, scenario_id) while inside a scenario, else empty strings."""
         scenario = self._get_safe_scenario()
         if scenario and self._current_state in _SCENARIO_STATES:
             return (scenario.domain_id.value, scenario.id)
         return ("", "")
 
     def _log_abort(self) -> None:
-        """Record an early exit so truncated sessions are distinguishable from completed ones."""
         if self._current_state == EngineState.DEBRIEF:
             return
         meta: dict[str, str | int | float | bool] = {
@@ -191,7 +178,6 @@ class EngineBase:
         self.logger.log_event(GameEvent(self._now_ms(), EventType.SESSION_END, "", "", "{}", None, None, None, meta))
 
     def _transition_to(self, new_state: EngineState) -> None:
-        """Validate and execute state transition, logging entry events."""
         valid_targets = VALID_TRANSITIONS.get(self._current_state, set())
         if new_state not in valid_targets:
             raise InvalidStateTransition(self._current_state, new_state)
@@ -238,20 +224,17 @@ class EngineBase:
             self.logger.log_event(GameEvent(now, EventType.SESSION_END, "", "", "{}", None, None, None, {"scenarios_completed": self._scenarios_completed}))
 
     def _enter_decision(self, scenario: Scenario | None, now_ms: int) -> None:
-        """Initialize decision runners, timers, and presented event."""
         if not scenario:
             return
         self._state_timer_ms = scenario.decision_duration_s * 1000
         self._decision_presented_mono_ms = self._mono_ms()
         self._last_response_mono_ms = self._decision_presented_mono_ms
-        # Runners and composure never carry over from a previous scenario
         self._mist_runner, self._bart_runner, self._reward_runner = None, None, None
         self._composure_fraction = 1.0
         self._composure_poll_timer_ms = 0
         self._composure_over_count = 0
         self._composure_cooldown_ms = 0
         if scenario.scenario_type == ScenarioType.MIST_ARITHMETIC and scenario.math_problems:
-            # Enough problems to fill the whole window: MIST ends on the clock, not on item count
             problems = generate_math_problems(max(MIST_RUNTIME_PROBLEM_COUNT, len(scenario.math_problems)))
             self._mist_runner = MISTRunner(problems, scenario.decision_duration_s)
         elif scenario.scenario_type == ScenarioType.BART_ESCALATION and scenario.bart_config:
@@ -261,22 +244,18 @@ class EngineBase:
         self.logger.log_event(GameEvent(now_ms, EventType.DECISION_PRESENTED, scenario.domain_id.value, scenario.id, "{}", None, None, None, {}))
 
     def _get_safe_scenario(self) -> Scenario | None:
-        """Return active Scenario or None if outside scenario loops."""
         if self._current_domain_idx < len(self._domains):
             return self._domains[self._current_domain_idx].scenarios[self._current_scenario_idx]
         return None
 
     def _decision_floor_ms(self, scenario: Scenario) -> int:
-        """Return how long DECISION must stay on screen: the whole window when the hold is enabled."""
         return scenario.decision_duration_s * 1000 if self.config.hold_full_decision else 0
 
     def _priming_floor_ms(self, scenario: Scenario) -> int:
-        """Return the earliest skip point that keeps PRIMING + DECISION + FEEDBACK at or above the active epoch."""
         epoch_gap_s = self.config.min_active_epoch_s - scenario.decision_duration_s - DEFAULT_CONSEQUENCE_DURATION_S
         return max(self.config.min_priming_s, epoch_gap_s, 0) * 1000
 
     def _exit_decision(self, next_state: EngineState) -> None:
-        """Leave DECISION now, or keep the committed outcome on screen until the decision timer expires."""
         scenario = self._get_safe_scenario()
         floor_ms = self._decision_floor_ms(scenario) if scenario else 0
         if self._state_elapsed_ms >= floor_ms:
@@ -287,7 +266,6 @@ class EngineBase:
             self._pending_exit = next_state
 
     def _mist_summary(self) -> str:
-        """Return the MIST consequence line with the peer figure capped at a possible value."""
         if not self._mist_runner:
             return "Assessment complete."
         acc = self._mist_runner.get_accuracy_pct()

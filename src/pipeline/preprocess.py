@@ -1,5 +1,4 @@
-
-
+"""Bandpass-filter BVP, detect systolic peaks, decompose EDA, and flag motion artifacts."""
 import os
 import sys
 from typing import Any
@@ -12,10 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hardware_loader import load_hardware_csv
 from wesad_loader import load_subject
 
-#  BVP PPG 
 
 def clean_bvp(bvp: np.ndarray, fs: int = 64) -> np.ndarray:
-    
     low  = 0.5 / (fs / 2)
     high = min(5.0 / (fs / 2), 0.99)
     sos  = butter(4, [low, high], btype="band", output="sos")
@@ -24,7 +21,6 @@ def clean_bvp(bvp: np.ndarray, fs: int = 64) -> np.ndarray:
 
 
 def detect_peaks(bvp_clean: np.ndarray, fs: int = 64) -> dict[str, Any]:
-    
     from scipy.ndimage import median_filter
 
     _, info = nk.ppg_process(bvp_clean, sampling_rate=fs)
@@ -38,12 +34,10 @@ def detect_peaks(bvp_clean: np.ndarray, fs: int = 64) -> dict[str, Any]:
     ibi_ms      = (ibi_samples / fs) * 1000.0
     ibi_idx     = peaks[1:]
 
-    # Stage 1: physiological plausibility (30-200 BPM)
     valid   = (ibi_ms >= 300) & (ibi_ms <= 2000)
     ibi_ms  = ibi_ms[valid]
     ibi_idx = ibi_idx[valid]
 
-    # Stage 2: local median filter
     if len(ibi_ms) >= 5:
         ibi_median = median_filter(ibi_ms, size=5, mode="nearest")
         ratio      = np.abs(ibi_ms - ibi_median) / (ibi_median + 1e-6)
@@ -60,10 +54,8 @@ def detect_peaks(bvp_clean: np.ndarray, fs: int = 64) -> dict[str, Any]:
         "mean_hr": float(mean_hr),
     }
 
-#  EDA / GSR 
 
 def decompose_eda(eda: np.ndarray, fs: int = 4) -> dict[str, Any]:
-   
     eda_signals, info = nk.eda_process(eda, sampling_rate=fs)
 
     eda_clean = eda_signals["EDA_Clean"].values.astype(np.float32)
@@ -84,12 +76,9 @@ def decompose_eda(eda: np.ndarray, fs: int = 4) -> dict[str, Any]:
     }
 
 
-# Motion artifact detection 
-
 def flag_motion_artifacts(acc: np.ndarray, fs: int = 32,
                           window_s: float = 1.0,
                           threshold: float = 50.0) -> np.ndarray:
-    
     magnitude = np.sqrt(np.sum(acc.astype(np.float32) ** 2, axis=1))
     magnitude -= np.mean(magnitude)
 
@@ -103,8 +92,6 @@ def flag_motion_artifacts(acc: np.ndarray, fs: int = 32,
 
     return artifact_mask
 
-
-# Combined per-subject preprocessing 
 
 def preprocess_subject(subject: dict[str, Any]) -> dict[str, Any]:
     sid    = subject["sid"]
@@ -136,12 +123,9 @@ def preprocess_subject(subject: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Validation plot 
-
 def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
                     save_path: str = "outputs/plots/preprocess_validation.png",
                     n_seconds: int = 30) -> None:
-   
     import matplotlib
     matplotlib.use("Agg")
     from pathlib import Path
@@ -167,7 +151,6 @@ def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
     fig.suptitle(f"GPAMS — Preprocessing Validation  (S{sid}, first {n_seconds}s)",
                  fontsize=13, fontweight="bold")
 
-    # Panel 1: Raw vs clean BVP
     ax = axes[0]
     ax.plot(t_bvp, subject_raw["bvp"][:n_bvp],
             color="#888888", alpha=0.6, linewidth=0.8, label="Raw BVP")
@@ -178,7 +161,6 @@ def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
     ax.legend(fontsize=8)
     ax.grid(True, alpha=0.3)
 
-    # Panel 2: Peaks on cleaned BVP
     ax = axes[1]
     ax.plot(t_bvp, preprocessed["bvp_clean"][:n_bvp],
             color="#2563EB", linewidth=0.9, label="Cleaned BVP")
@@ -193,7 +175,6 @@ def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
     ax.legend(fontsize=8)
     ax.grid(True, alpha=0.3)
 
-    # Panel 3: EDA decomposition
     ax = axes[2]
     ax.plot(t_eda, subject_raw["eda"][:n_eda],
             color="#888888", alpha=0.6, linewidth=0.8, label="Raw EDA")
@@ -214,7 +195,6 @@ def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
     ax.legend(fontsize=8)
     ax.grid(True, alpha=0.3)
 
-    # Panel 4: ACC + artifact flags
     acc_seg   = subject_raw["acc"][:n_acc].astype(np.float32)
     magnitude = np.sqrt(np.sum(acc_seg ** 2, axis=1))
     magnitude -= np.mean(magnitude)
@@ -240,33 +220,15 @@ def plot_validation(subject_raw: dict[str, Any], preprocessed: dict[str, Any],
     print(f"\n  Validation plot saved → {save_path}")
 
 
-
-# Hardware path
-
-# ACC artifact threshold for raw MPU6050 int16 ADC values.
-# The default threshold in flag_motion_artifacts() (50.0) is tuned for WESAD's
-# normalized float ACC values. Raw hardware ACC variance at rest is ~2000-7000
-# (int16 scale) -- empirically derived from resting 60s capture, mean=2929.
-# Threshold set to 3x resting mean = ~8800 (matches the mu+2sigma principle
-# used elsewhere in this project for per-subject adaptive thresholding).
 ACC_THRESHOLD_HW: float = 8800.0
 
 
 def preprocess_hardware(csv_path: str) -> dict[str, Any]:
-    """
-    Load a hardware CSV via hardware_loader and run the same preprocessing
-    pipeline as preprocess_subject(), with fs=66.67 passed explicitly on
-    every call.  No fs=64 default is used anywhere in this path.
-
-    Returns a dict matching preprocess_subject() output shape, except:
-      - 'sid' is the CSV filename stem (not an integer)
-      - 'labels' values are None (no condition labels on hardware data)
-    """
     data   = load_hardware_csv(csv_path)
     sid    = data["sid"]
-    fs_bvp = data["fs"]["bvp"]   # 66.6667 Hz from hardware_loader.HW_FS
-    fs_eda = data["fs"]["eda"]   # same -- hardware samples all signals together
-    fs_acc = data["fs"]["acc"]   # same
+    fs_bvp = data["fs"]["bvp"]
+    fs_eda = data["fs"]["eda"]
+    fs_acc = data["fs"]["acc"]
 
     print(f"  Preprocessing hardware file: {sid}  (fs={fs_bvp:.4f} Hz)")
 
@@ -289,13 +251,11 @@ def preprocess_hardware(csv_path: str) -> dict[str, Any]:
         "peaks":         peaks,
         "eda":           eda_results,
         "artifact_mask": artifact_mask,
-        "labels":        data["labels"],   # None values -- no condition labels
+        "labels":        data["labels"],
         "fs":            data["fs"],
         "timestamp_ms":  data["timestamp_ms"],
     }
 
-
-# CLI
 
 if __name__ == "__main__":
     sid      = int(sys.argv[1]) if len(sys.argv) > 1 else 2

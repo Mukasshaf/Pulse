@@ -14,7 +14,6 @@ from src.game.ui_screens import SETTING_LABELS
 
 
 def _drawn_text(renderer: UIRenderer) -> list[tuple[str, pygame.Rect]]:
-    """Record every string the renderer draws from now on, with the rect it was drawn in."""
     drawn: list[tuple[str, pygame.Rect]] = []
     original = renderer._draw_text
 
@@ -28,7 +27,6 @@ def _drawn_text(renderer: UIRenderer) -> list[tuple[str, pygame.Rect]]:
 
 
 def test_briefing_names_the_setting_not_the_research_domain(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify the priming screen and the briefing popup show where the scenario happens, never the domain name."""
     renderer = UIRenderer(screen)
     drawn = _drawn_text(renderer)
     for domain in domain_registry:
@@ -47,7 +45,6 @@ def test_briefing_names_the_setting_not_the_research_domain(screen: pygame.Surfa
 
 
 def test_committed_choice_changes_the_footer_to_a_stillness_prompt(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify every skin that commits one option tells the participant the response is recorded, and only then."""
     renderer = UIRenderer(screen)
     drawn = _drawn_text(renderer)
     checked = 0
@@ -64,8 +61,6 @@ def test_committed_choice_changes_the_footer_to_a_stillness_prompt(screen: pygam
 
 
 def test_wait_screens_say_nothing_about_the_wait(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify a post-decision wait never states its length or that information is being withheld."""
-    # A clock face, a file name, or a bearing may carry digits; a duration is a number with a time unit
     duration = re.compile(r"\d+\s*-?\s*(s\b|sec|min)", re.IGNORECASE)
     withheld = re.compile(r"embargo|feedback|withheld|maintained|uncalibrated|revealed", re.IGNORECASE)
     renderer = UIRenderer(screen)
@@ -83,7 +78,6 @@ def test_wait_screens_say_nothing_about_the_wait(screen: pygame.Surface, domain_
 
 
 def test_reward_waiting_carries_no_key_prompt(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify the reward chest prompts only the key the engine accepts: waiting is passive and has no badge."""
     scenario = get_domain_by_id(domain_registry, DomainID.IMPULSIVITY_GRATIFICATION).scenarios[0]
     assert scenario.reward_config is not None
     renderer = UIRenderer(screen)
@@ -100,7 +94,6 @@ def test_reward_waiting_carries_no_key_prompt(screen: pygame.Surface, domain_reg
 
 
 def test_exam_wrong_mark_does_not_cover_the_question(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify the wrong-answer stamp sits clear of the arithmetic item that is on the page while it shows."""
     scenario = get_domain_by_id(domain_registry, DomainID.ACADEMIC_PRESSURE).scenarios[0]
     assert scenario.math_problems is not None
     runner = MISTRunner(scenario.math_problems, scenario.decision_duration_s)

@@ -1,21 +1,4 @@
-"""
-per_subject_features.py — Per-subject domain feature extraction.
-
-Refactored core logic from domain_activation_map.py. This module:
-  - Exposes extract_domain_features(subject_id, aligned_csv_path) → pd.DataFrame
-  - Exposes plot_subject_radar(subject_id, results, out_path) for single-subject charts
-  - Is called automatically by run_session.py after every session
-  - Is imported by group_report.py to produce multi-subject comparisons
-  - Is imported by domain_activation_map.py (thin compatibility wrapper)
-
-All normalization guards are preserved exactly as fixed in the Phase 3.2 pilot:
-  - SIGMA_MIN_FRAC = 0.01  (zero-division guard)
-  - MIN_BASELINE_WINDOWS = 4  (unreliable std guard)
-
-Usage:
-    from per_subject_features import extract_domain_features, plot_subject_radar
-    results = extract_domain_features("S01", Path("outputs/aligned/S01_aligned.csv"))
-"""
+"""Per-subject domain physiological feature extraction and session report generator."""
 from __future__ import annotations
 
 import sys
@@ -29,11 +12,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# ── Path setup ────────────────────────────────────────────────────────────────
-# __file__ is scripts/analysis/per_subject_features.py — go up two levels to reach project root
 _ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_ROOT / "src" / "pipeline"))
 sys.path.insert(0, str(_ROOT / "src"))
+
+from signal_quality_config import S1_WINDOW_OK_FRAC_GSR, S1_WINDOW_OK_FRAC_PPG
 
 from preprocess import (
     clean_bvp,
@@ -44,34 +27,23 @@ from preprocess import (
 )
 from domains import DOMAIN_IDS
 
-# ── Constants ─────────────────────────────────────────────────────────────────
-HW_FS: float = 1000.0 / 15.0           # 66.6667 Hz — all channels share this rate
-WINDOW_S: float = 30.0                  # feature window length (seconds)
-STRIDE_S: float = 15.0                  # stride between windows (seconds)
-MIN_VALID_WINDOWS: int = 1              # minimum windows to include a domain value
-MAX_ART_FRAC: float = 0.50             # skip window if >50% 1s-buckets are artifacts
+HW_FS: float = 1000.0 / 15.0
+WINDOW_S: float = 30.0
+STRIDE_S: float = 15.0
+MIN_VALID_WINDOWS: int = 1
+MAX_ART_FRAC: float = 0.50
 
-# Normalization guards — DO NOT CHANGE without a recorded decision
-MIN_BASELINE_WINDOWS: int = 4          # minimum valid baseline windows required for z-score.
-                                        # With fewer, std(ddof=1) is unreliable. Subject is
-                                        # flagged and raw feature values are reported instead.
-SIGMA_MIN_FRAC: float = 0.01           # if per-feature sigma < 1% of |mu|, normalization is
-                                        # unstable (same bug class as batch_comparison incident).
-                                        # Such features are clamped to NaN for that subject.
-                                        # 5% was too aggressive — flagged S01 scl_mean (sigma=49
-                                        # on mu=1327, healthy variance). 1% catches true
-                                        # degenerates like scr_max_amp sigma=0.
+MIN_BASELINE_WINDOWS: int = 4
+SIGMA_MIN_FRAC: float = 0.01
 
 FEATURE_COLS = [
     "mean_hr", "rmssd", "sdnn", "pnn50",
     "scr_count", "scr_max_amp", "scr_energy",
     "scr_epeak", "scl_mean",
 ]
-PRIMARY_FEATURE = "scl_mean"            # Gini rank #1 from WESAD RF (0.37 importance)
-SECONDARY_FEATURE = "scr_epeak"        # Gini rank #2 from WESAD RF
+PRIMARY_FEATURE = "scl_mean"
+SECONDARY_FEATURE = "scr_epeak"
 
-
-# ── Feature extraction from a raw domain slice ────────────────────────────────
 
 def extract_slice_features(
     bvp: np.ndarray,
@@ -79,26 +51,16 @@ def extract_slice_features(
     acc: np.ndarray,
     fs: float = HW_FS,
 ) -> pd.DataFrame:
-    """
-    Run the full hardware preprocessing pipeline on a domain-contiguous slice,
-    then extract features using rolling windows.
-
-    Returns a DataFrame of per-window feature rows (may be empty if too short
-    or all artifact-flagged).
-    """
     n_samples = len(bvp)
     duration_s = n_samples / fs
 
     if duration_s < WINDOW_S:
         return pd.DataFrame(columns=FEATURE_COLS)
 
-    # 1. Signal preprocessing
     bvp_clean = clean_bvp(bvp, fs=fs)
     peaks = detect_peaks(bvp_clean, fs=fs)
     eda_results = decompose_eda(gsr, fs=fs)
 
-    # flag_motion_artifacts returns a boolean array indexed by 1-second buckets
-    # (artifact_mask[i] == True means the i-th second is motion-contaminated).
     artifact_mask_1s = flag_motion_artifacts(acc, fs=fs, threshold=ACC_THRESHOLD_HW)
 
     ibi_ms  = peaks["ibi_ms"]
@@ -107,7 +69,6 @@ def extract_slice_features(
     scl     = eda_results["scl"]
     scr_peaks = eda_results["scr_peaks"]
 
-    # 2. Rolling windows
     win_samp    = int(WINDOW_S * fs)
     stride_samp = int(STRIDE_S * fs)
 
@@ -117,7 +78,6 @@ def extract_slice_features(
     while bvp_start + win_samp <= n_samples:
         bvp_end = bvp_start + win_samp
 
-        # Artifact fraction: map sample range to 1s-bucket range
         sec_start = int(bvp_start / fs)
         sec_end   = min(int(bvp_end / fs), len(artifact_mask_1s))
         art_frac  = float(np.mean(artifact_mask_1s[sec_start:sec_end])) \
@@ -127,7 +87,6 @@ def extract_slice_features(
             bvp_start += stride_samp
             continue
 
-        # PPG / HRV features
         mask   = (ibi_idx >= bvp_start) & (ibi_idx < bvp_end)
         ibi_w  = ibi_ms[mask]
 
@@ -140,7 +99,6 @@ def extract_slice_features(
         else:
             mean_hr = sdnn = rmssd = pnn50 = np.nan
 
-        # EDA / GSR features
         eda_start = bvp_start
         eda_end   = bvp_end
 
@@ -149,9 +107,9 @@ def extract_slice_features(
         peaks_w = scr_peaks[(scr_peaks >= eda_start) & (scr_peaks < eda_end)]
         n_peaks = len(peaks_w)
 
-        scr_max_amp = float(np.max(scr_w)) if n_peaks > 0 else 0.0
+        scr_max_amp = float(np.max(scr_w)) if n_peaks > 0 else np.nan
         scr_energy  = float(np.sum(scr_w ** 2))
-        scr_epeak   = scr_energy / n_peaks if n_peaks > 0 else 0.0
+        scr_epeak   = scr_energy / n_peaks if n_peaks > 0 else np.nan
         scl_mean    = float(np.mean(scl_w))
 
         records.append({
@@ -174,36 +132,64 @@ def extract_slice_features(
     return pd.DataFrame(records)
 
 
-# ── Per-subject domain feature extraction ────────────────────────────────────
+def _load_quality_index(quality_log_csv: Path | None) -> pd.DataFrame | None:
+    if quality_log_csv is None or not Path(quality_log_csv).exists():
+        return None
+    try:
+        qdf = pd.read_csv(quality_log_csv)
+        required = {"window_start_s", "window_end_s", "gsr_state", "ppg_state"}
+        if not required.issubset(qdf.columns):
+            print(f"  [quality_log] WARNING — missing columns {required - set(qdf.columns)}; "
+                  "S1 window quality gating disabled.")
+            return None
+        return qdf
+    except Exception as exc:
+        print(f"  [quality_log] WARNING — could not read {quality_log_csv}: {exc}; "
+              "S1 window quality gating disabled.")
+        return None
+
+
+def _quality_gate_window(
+    win_start_s: float,
+    win_end_s: float,
+    qdf: pd.DataFrame | None,
+) -> bool:
+    if qdf is None:
+        return True
+
+    overlap = qdf[
+        (qdf["window_end_s"] > win_start_s) & (qdf["window_start_s"] < win_end_s)
+    ]
+    if overlap.empty:
+        return True
+
+    n_rows = len(overlap)
+
+    gsr_ok_frac = (overlap["gsr_state"].isin({"OK", "DRIFT_WARN"})).sum() / n_rows
+    if gsr_ok_frac < S1_WINDOW_OK_FRAC_GSR:
+        return False
+
+    ppg_ok_frac = (overlap["ppg_state"] == "OK").sum() / n_rows
+    if ppg_ok_frac < S1_WINDOW_OK_FRAC_PPG:
+        return False
+
+    return True
+
 
 def extract_domain_features(
     subject_id: str,
     aligned_csv_path: Path,
+    quality_log_csv: Path | None = None,
 ) -> dict:
-    """
-    Main entry point for single-subject domain feature extraction.
-
-    Reads an aligned CSV (from align_signals.py), slices by active_domain,
-    runs the full preprocessing + feature extraction pipeline, applies
-    within-subject z-score normalization against the resting baseline, and
-    applies both normalization guards (SIGMA_MIN_FRAC, MIN_BASELINE_WINDOWS).
-
-    Returns:
-        dict mapping domain_id -> {
-            "mean": {feat: val},
-            "std":  {feat: val},
-            "n":    int,
-            "normalized": bool,
-            "art_frac_mean": float,   # mean artifact fraction across domain windows
-        }
-        or {} if baseline extraction fails entirely.
-
-    The result dict can be saved to CSV via save_domain_features_csv().
-    """
     print(f"\n[{subject_id}] Reading {aligned_csv_path.name}  ({aligned_csv_path.stat().st_size // 1024} KB)")
     df = pd.read_csv(aligned_csv_path)
 
-    # Sanity-check unix_ts_ms
+    qdf = _load_quality_index(quality_log_csv)
+    if qdf is not None:
+        print(f"  [S1] Quality log loaded: {len(qdf)} quality rows from {quality_log_csv.name}")
+    else:
+        print("  [S1] No quality log — all windows included (backward-compatible mode)")
+
     ts_sample = df["unix_ts_ms"].dropna().iloc[min(500, len(df) - 1)]
     if ts_sample < 1e12:
         print(f"  WARNING: unix_ts_ms value {ts_sample:.0f} looks like relative time, not epoch ms.")
@@ -212,7 +198,6 @@ def extract_domain_features(
     raw_features: dict[str, pd.DataFrame] = {}
     domain_art_fracs: dict[str, float] = {}
 
-    # Pass 1: extract raw features per domain
     for domain in all_domains:
         slice_df = df[df["active_domain"] == domain].copy()
         if len(slice_df) == 0:
@@ -235,14 +220,30 @@ def extract_domain_features(
 
         valid = feat_df.dropna(subset=[PRIMARY_FEATURE, "mean_hr"])
         art_mean = feat_df["art_frac"].mean()
-        print(f"-> {len(valid)}/{len(feat_df)} valid windows  (art_frac_mean={art_mean:.1%})")
+
+        if qdf is not None and not valid.empty:
+            slice_t0_ms = slice_df["unix_ts_ms"].iloc[0]
+            slice_t0_s  = slice_t0_ms / 1000.0
+
+            q_indices = []
+            for idx, row in valid.iterrows():
+                abs_start = slice_t0_s + row["win_start_s"]
+                abs_end   = slice_t0_s + row["win_end_s"]
+                if not _quality_gate_window(abs_start, abs_end, qdf):
+                    q_indices.append(idx)
+
+            if q_indices:
+                valid = valid.copy()
+                valid.loc[q_indices, FEATURE_COLS] = np.nan
+                print(f"  [S1] {len(q_indices)}/{len(valid)} windows NaN'd (quality gate)", end="  ")
+
+        print(f"-> {len(valid)}/{len(feat_df)} windows  (art_frac_mean={art_mean:.1%})")
 
         domain_art_fracs[domain] = float(art_mean)
 
         if len(valid) >= MIN_VALID_WINDOWS:
             raw_features[domain] = valid
 
-    # Pass 2: baseline normalization stats
     if "baseline" not in raw_features:
         print(f"  [{subject_id}] ERROR — no valid baseline windows. Cannot normalize.")
         return {}
@@ -255,7 +256,6 @@ def extract_domain_features(
     print(f"\n  Baseline  n_windows={n_base}  mu(scl_mean)={baseline_mu['scl_mean']:.4f}  "
           f"sigma(scl_mean)={baseline_sigma['scl_mean']:.4f}")
 
-    # Guard 1: insufficient baseline windows
     if n_base < MIN_BASELINE_WINDOWS:
         print(f"  [{subject_id}] WARNING — only {n_base} valid baseline windows "
               f"(need >= {MIN_BASELINE_WINDOWS}). Z-score normalization SKIPPED. "
@@ -276,7 +276,6 @@ def extract_domain_features(
             }
         return results
 
-    # Guard 2: per-feature sigma floor
     safe_sigma = baseline_sigma.copy()
     flagged_features = []
     for feat in FEATURE_COLS:
@@ -291,7 +290,6 @@ def extract_domain_features(
         print(f"  [{subject_id}] WARNING — near-zero sigma on: {flagged_features}. "
               f"Those feature columns will be NaN in output.")
 
-    # Pass 3: normalize domains
     results = {}
     for domain in DOMAIN_IDS:
         if domain not in raw_features:
@@ -313,18 +311,11 @@ def extract_domain_features(
     return results
 
 
-# ── Persist to CSV ────────────────────────────────────────────────────────────
-
 def save_domain_features_csv(
     results: dict,
     subject_id: str,
     out_path: Path,
 ) -> None:
-    """
-    Flatten the results dict to a tidy CSV with one row per domain.
-    Columns: subject, domain, n_windows, normalized, art_frac_mean,
-             mean_{feat}, std_{feat} for each feature in FEATURE_COLS.
-    """
     records = []
     for domain in DOMAIN_IDS:
         res = results.get(domain)
@@ -357,19 +348,13 @@ def save_domain_features_csv(
     print(f"  Domain features CSV saved -> {out_path}")
 
 
-# ── Single-subject radar plot ─────────────────────────────────────────────────
-
 def plot_subject_radar(
     subject_id: str,
     results: dict,
     out_path: Path,
     color: str = "#d62728",
+    quality_data: dict | None = None,
 ) -> None:
-    """
-    Render a single-subject radar chart of scl_mean (z-score or raw) per domain.
-    Saves to out_path. Handles the normalized vs. raw-units case with distinct
-    axis labels and title annotations.
-    """
     domains   = list(DOMAIN_IDS)
     n_domains = len(domains)
     angles    = np.linspace(0, 2 * np.pi, n_domains, endpoint=False).tolist()
@@ -431,26 +416,21 @@ def plot_subject_radar(
     values_plot = values + [values[0]]
     ax.plot(angles, values_plot, linewidth=2.0, color=color)
 
-    # Matplotlib's fill behaves poorly with NaNs, bridging the gap artificially.
-    # Only fill if all domains are present.
     if not np.isnan(values).any():
         ax.fill(angles, values_plot, color=color, alpha=0.18)
 
     if baseline_ref is not None:
         ax.plot(angles, [baseline_ref] * len(angles), "k--", linewidth=1.0, alpha=0.45)
 
-    # Error whiskers
     for angle, val, err, n in zip(angles[:-1], values, errs, ns):
         if np.isnan(val) or n <= 1:
             continue
         ax.plot([angle, angle], [val - err, val + err],
                 color=color, linewidth=1.8, alpha=0.55, solid_capstyle="round")
 
-    # n= annotations
     span = y_max - y_min
     for angle, val, err, n in zip(angles[:-1], values, errs, ns):
         if np.isnan(val) or n == 0:
-            # Explicitly label missing data so it's not just a silent gap
             ax.annotate("n=0", xy=(angle, y_min + span * 0.1),
                         ha="center", va="center", fontsize=7.5, color="#cc0000", weight="bold")
             continue
@@ -476,18 +456,11 @@ def plot_subject_radar(
     print(f"  Radar chart saved -> {out_path}")
 
 
-# ── Multi-subject group radar (also used by group_report.py) ─────────────────
-
 def plot_group_radar(
     all_results: dict,
     subjects: list[str],
     out_path: Path,
 ) -> None:
-    """
-    Multi-subject radar on a shared z-score y-axis (unnormalized subjects get
-    their own independent axis and are annotated). Mirrors the original
-    domain_activation_map.plot_radar() behaviour exactly.
-    """
     domains   = list(DOMAIN_IDS)
     n_domains = len(domains)
     angles    = np.linspace(0, 2 * np.pi, n_domains, endpoint=False).tolist()
@@ -498,7 +471,6 @@ def plot_group_radar(
         for d in domains
     ]
 
-    # Collect flat value range from normalized subjects only
     all_vals_flat = []
     normalized_sids = []
     raw_sids = []
@@ -596,8 +568,7 @@ def plot_group_radar(
         values_plot = values + [values[0]]
 
         ax.plot(angles, values_plot, linewidth=2.0, color=color)
-        
-        # Only fill if all domains are valid to avoid matplotlib NaN rendering issues
+
         if not np.isnan(values).any():
             ax.fill(angles, values_plot, color=color, alpha=0.18)
 

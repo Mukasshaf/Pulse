@@ -19,10 +19,7 @@ from src.game.scenarios import Scenario
 
 
 class EngineTimerMixin(EngineBase):
-    """Advances state timers each frame and decides when a state is allowed to end."""
-
     def _monitor_clock(self, dt_ms: int) -> None:
-        """Log CLOCK_ANOMALY when a frame stalls or the wall clock diverges from the frame clock."""
         now = self._now_ms()
         wall_delta_ms = now - self._last_wall_ms
         self._last_wall_ms = now
@@ -39,18 +36,15 @@ class EngineTimerMixin(EngineBase):
         self.logger.log_event(GameEvent(now, EventType.CLOCK_ANOMALY, domain, scenario_id, "{}", None, None, None, meta))
 
     def _update(self, dt_ms: int) -> None:
-        """Advance state timers, UI effects, and runners each frame."""
         if dt_ms <= 0 or self._focus_paused:
             return
         self._state_elapsed_ms += dt_ms
         self._button_flash.update(dt_ms)
         self._ui_effects.is_flashing = self._button_flash.is_flashing()
 
-        # Update active question popup state if keys are actively pressed
         try:
             keys = pygame.key.get_pressed()
         except pygame.error:
-            # No video subsystem (headless unit tests): KEYDOWN/KEYUP events alone drive the popup
             keys = None
         if keys is not None:
             if keys[pygame.K_TAB] or keys[pygame.K_q] or keys[pygame.K_h]:
@@ -72,7 +66,6 @@ class EngineTimerMixin(EngineBase):
             self._update_rest(dt_ms)
 
     def _update_baseline(self, dt_ms: int) -> None:
-        """Track baseline countdown and collect MPU variance samples."""
         var = self.bridge.get_mpu_variance()
         self._telemetry_live = var is not None
         if var is not None:
@@ -87,20 +80,17 @@ class EngineTimerMixin(EngineBase):
             self._transition_to(EngineState.PRIMING)
 
     def _update_timer_state(self, dt_ms: int, next_state: EngineState) -> None:
-        """Countdown timer advancing to next state on expiry."""
         self._state_timer_ms = max(0, self._state_timer_ms - dt_ms)
         if self._state_timer_ms <= 0:
             self._transition_to(next_state)
 
     def _update_composure(self, dt_ms: int, scenario: Scenario) -> None:
-        """Poll tremor telemetry; drop composure only on sustained supra-threshold motion, with a cooldown."""
         self._composure_cooldown_ms = max(0, self._composure_cooldown_ms - dt_ms)
         self._composure_poll_timer_ms += dt_ms
         if self._composure_poll_timer_ms < int(1000 / COMPOSURE_BAR_UPDATE_HZ):
             return
         self._composure_poll_timer_ms = 0
         var = self.bridge.get_mpu_variance()
-        # A bridge that has gone silent (unplugged, stale) puts the bar back on STANDBY
         self._telemetry_live = var is not None
         if var is None:
             return
@@ -117,7 +107,6 @@ class EngineTimerMixin(EngineBase):
             self.logger.log_event(GameEvent(self._now_ms(), EventType.DECEPTION_TRIGGER, scenario.domain_id.value, scenario.id, "{}", None, None, None, meta))
 
     def _tick_mist(self, dt_ms: int, scenario: Scenario) -> None:
-        """Advance the MIST item countdown and log an item that timed out as an incorrect answer."""
         if self._mist_runner is None:
             return
         problem = self._mist_runner.get_current_problem()
@@ -139,15 +128,12 @@ class EngineTimerMixin(EngineBase):
         self._button_flash.trigger()
 
     def _update_decision(self, dt_ms: int) -> None:
-        """Update decision countdown, audio trigger, jitter, collapse checks, and the committed-choice hold."""
         scenario = self._get_safe_scenario()
         if not scenario:
             return
         self._state_timer_ms = max(0, self._state_timer_ms - dt_ms)
         frac = self._state_timer_ms / float(scenario.decision_duration_s * 1000)
 
-        # Drone, timer colour and jitter follow the clock only, so the stimulus is identical
-        # for every participant whether or not a choice has already been committed
         if self.audio and frac <= scenario.drone_trigger_fraction:
             self.audio.start_drone()
         self._ui_effects.timer_bar_color = self._color_transition.get_color(frac)
@@ -160,7 +146,6 @@ class EngineTimerMixin(EngineBase):
             self._update_composure(dt_ms, scenario)
 
         if self._pending_exit is not None:
-            # Choice already committed: the locked-in state stays on screen until the timer expires
             next_state = self._pending_exit
             if self._state_elapsed_ms >= self._decision_floor_ms(scenario) or self._state_timer_ms <= 0:
                 if self.audio:
@@ -181,7 +166,6 @@ class EngineTimerMixin(EngineBase):
             if self.audio:
                 self.audio.stop_drone()
             if self._mist_runner is not None and self._mist_runner.answered_count > 0:
-                # MIST runs on the clock: expiry after answering is completion, not a non-response
                 self._consequence_text = self._mist_summary()
             else:
                 self._consequence_text = scenario.timeout_consequence
@@ -189,7 +173,6 @@ class EngineTimerMixin(EngineBase):
             self._transition_to(EngineState.POST_WAIT if scenario.has_post_wait else EngineState.FEEDBACK)
 
     def _update_feedback(self, dt_ms: int) -> None:
-        """Countdown consequence display and transition to rest or debrief."""
         self._state_timer_ms = max(0, self._state_timer_ms - dt_ms)
         if self._state_timer_ms <= 0:
             scenario = self._get_safe_scenario()
@@ -205,7 +188,6 @@ class EngineTimerMixin(EngineBase):
                 self._transition_to(EngineState.INTER_REST if self._current_domain_idx < len(self._domains) else EngineState.DEBRIEF)
 
     def _update_rest(self, dt_ms: int) -> None:
-        """Advance rest timer and return to priming on completion."""
         self._state_timer_ms = max(0, self._state_timer_ms - dt_ms)
         if self._state_timer_ms <= 0:
             self.logger.log_event(GameEvent(self._now_ms(), EventType.REST_END, "", "", "{}", None, None, None, {}))

@@ -1,7 +1,4 @@
-# Batch comparison: individual subjects vs group average.
-# change (stress vs baseline) per feature per subject
-
-
+"""Compute per-subject feature percentage change relative to baseline across subjects."""
 import argparse
 import os
 import sys
@@ -21,7 +18,6 @@ FEATURE_COLS = [
 
 
 def pct_change(baseline_mean: float, stress_mean: float, baseline_std: float, eps: float = 1e-6) -> float:
-    
     denom = max(abs(baseline_mean), baseline_std, eps)
     return (stress_mean - baseline_mean) / denom * 100.0
 

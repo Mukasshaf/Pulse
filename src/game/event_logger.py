@@ -14,8 +14,6 @@ from src.game.constants import DomainID, EventType, LoggerIOError
 
 @dataclass
 class GameEvent:
-    """Represents a discrete behavioral or system event during a session."""
-
     unix_ts_ms: int
     event_type: EventType
     domain: str
@@ -28,8 +26,6 @@ class GameEvent:
 
 
 class EventLogger:
-    """Thread-safe writer for structured event CSV logs and session metadata."""
-
     CSV_COLUMNS: ClassVar[list[str]] = [
         "unix_ts_ms",
         "event_type",
@@ -43,7 +39,6 @@ class EventLogger:
     ]
 
     def __init__(self, output_dir: Path, subject_id: str) -> None:
-        """Create output directory if needed and open CSV with header."""
         self.output_dir: Path = output_dir
         self.subject_id: str = subject_id
         self._lock: threading.Lock = threading.Lock()
@@ -63,13 +58,11 @@ class EventLogger:
                 )
                 self._writer.writerow(self.CSV_COLUMNS)
                 self._file.flush()
-                # Header is on disk: keep the handle open for the session; close() releases it
                 self._stack: contextlib.ExitStack[bool | None] = stack.pop_all()
         except OSError as exc:
             raise LoggerIOError(str(self.output_dir), str(exc)) from exc
 
     def log_event(self, event: GameEvent) -> None:
-        """Write one CSV row and immediately flush to disk. Thread-safe."""
         with self._lock:
             if self._closed:
                 return
@@ -113,7 +106,6 @@ class EventLogger:
     def save_domain_order(
         self, order: list[DomainID], seed: int, start_ms: int
     ) -> None:
-        """Save the randomized domain sequence to domain_order.json."""
         with self._lock:
             target_path = self.output_dir / "domain_order.json"
             domain_values = [d.value if hasattr(d, "value") else str(d) for d in order]
@@ -129,7 +121,6 @@ class EventLogger:
                 raise LoggerIOError(str(target_path), str(exc)) from exc
 
     def close(self) -> None:
-        """Flush and close the CSV file handle. Idempotent."""
         with self._lock:
             if not self._closed:
                 try:

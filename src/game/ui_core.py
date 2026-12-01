@@ -16,19 +16,14 @@ from src.game.ui_effects import RadialShatterEffect
 
 
 class UIRendererCore:
-    """Owns the target surface and the shared text and panel primitives every screen builds on."""
-
     FONT_FALLBACKS: ClassVar[list[str | None]] = ["segoeui", "arial", "helvetica", None]
     MONO_FONT_FALLBACKS: ClassVar[list[str | None]] = ["consolas", "couriernew", "lucidaconsole", "monospace", None]
 
-    # Shared layout grid (1280x720): every screen keeps its content inside the same side margins,
-    # starts it below the timer bar, and puts its one-line instruction on the same footer line
     MARGIN: ClassVar[int] = 50
     CONTENT_TOP: ClassVar[int] = 96
     FOOTER_Y: ClassVar[int] = 704
 
     def __init__(self, screen: pygame.Surface) -> None:
-        """Initialize font caches and display geometry."""
         self.screen: pygame.Surface = screen
         self.width: int = screen.get_width()
         self.height: int = screen.get_height()
@@ -37,14 +32,12 @@ class UIRendererCore:
         self._init_fonts()
 
     def _init_fonts(self) -> None:
-        """Load system fonts with fallback to default pygame font."""
         if not pygame.font.get_init():
             pygame.font.init()
 
         font_dir = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 
         def resolve(files: tuple[str, ...], names: list[str | None], size: int, bold: bool = False) -> pygame.font.Font:
-            # Exact files first: SysFont never raises on an unknown name, and 'segoeui' matches the Light cut
             for file_name in files:
                 candidate = font_dir / file_name
                 if candidate.is_file():
@@ -80,7 +73,6 @@ class UIRendererCore:
         midright: bool = False,
         max_width: int | None = None,
     ) -> pygame.Rect:
-        """Render a single line of text with optional alignment and a shrink-to-fit width guard."""
         if max_width is not None and font.size(text)[0] > max_width:
             font, text = self._fit_line(text, font, max_width)
         surf = font.render(text, True, color)
@@ -97,14 +89,12 @@ class UIRendererCore:
         return rect
 
     def _ladder(self, font: pygame.font.Font) -> list[pygame.font.Font]:
-        """Return fonts of the same family no larger than the given one, largest first."""
         mono = [self.font_mono, self.font_mono_small, self.font_mono_caption]
         sans = [self.font_hero, self.font_title, self.font_lead, self.font_body, self.font_small, self.font_caption]
         family = mono if any(font is f for f in mono) else sans
         return [f for f in family if f.get_linesize() <= font.get_linesize()]
 
     def _ellipsize(self, text: str, font: pygame.font.Font, max_width: int) -> str:
-        """Trim text and append an ASCII ellipsis so it fits max_width."""
         if font.size(text)[0] <= max_width:
             return text
         trimmed = text
@@ -113,7 +103,6 @@ class UIRendererCore:
         return f"{trimmed.rstrip()}..."
 
     def _fit_line(self, text: str, font: pygame.font.Font, max_width: int) -> tuple[pygame.font.Font, str]:
-        """Step down the family ladder until the line fits; ellipsize only as a last resort."""
         chosen = font
         for candidate in self._ladder(font):
             chosen = candidate
@@ -123,7 +112,6 @@ class UIRendererCore:
 
     @staticmethod
     def _ink_for(fill: tuple[int, int, int]) -> tuple[int, int, int]:
-        """Return near-black or white ink, whichever contrasts more with the given fill (WCAG luminance)."""
         def lin(v: int) -> float:
             ch = v / 255.0
             return ch / 12.92 if ch <= 0.03928 else ((ch + 0.055) / 1.055) ** 2.4
@@ -133,7 +121,6 @@ class UIRendererCore:
 
     @staticmethod
     def _mix(color: tuple[int, int, int], toward: tuple[int, int, int], amount: float) -> tuple[int, int, int]:
-        """Blend a palette token toward a neutral. The hue is unchanged, so the result stays on-palette."""
         t = max(0.0, min(1.0, amount))
         return (
             int(color[0] + (toward[0] - color[0]) * t),
@@ -142,12 +129,10 @@ class UIRendererCore:
         )
 
     def set_last_choice(self, option_index: int) -> None:
-        """Record the committed option so post-decision screens reflect what was actually chosen."""
         self._last_fork_choice = option_index
 
     @staticmethod
     def _wrap_lines(text: str, font: pygame.font.Font, width: int) -> list[str]:
-        """Break text into lines no wider than width; an empty string marks a paragraph break."""
         lines: list[str] = []
         for paragraph in text.split("\n"):
             words = paragraph.strip().split(" ") if paragraph.strip() else []
@@ -177,8 +162,6 @@ class UIRendererCore:
         center_v: bool = False,
         center_h: bool = False,
     ) -> int:
-        """Render multi-line text wrapped within a bounding rect with overflow protection. Returns final y."""
-
         def _wrap_lines(f: pygame.font.Font) -> list[str]:
             return self._wrap_lines(text, f, rect.width)
 
@@ -186,7 +169,6 @@ class UIRendererCore:
         lines = _wrap_lines(active_font)
         line_h = active_font.get_linesize()
         total_h = len(lines) * (line_h + spacing) - spacing
-        # Auto downscale font if lines exceed container height
         if rect.height > 0 and total_h > rect.height:
             for fallback_font in self._ladder(font):
                 if active_font != fallback_font and fallback_font.get_linesize() < active_font.get_linesize():
@@ -199,7 +181,6 @@ class UIRendererCore:
                     if total_h <= rect.height:
                         break
 
-        # Calculate starting y position (optionally vertically centered)
         if center_v and rect.height > 0 and total_h < rect.height:
             y = rect.top + max(0, (rect.height - total_h) // 2)
         else:
@@ -209,10 +190,8 @@ class UIRendererCore:
             if not line:
                 y += line_h // 2 + spacing
                 continue
-            # Clamping overflow: do not draw outside the container bottom
             if rect.height > 0 and y + line_h > rect.bottom + 6:
                 break
-            # Never truncate silently: mark the last line that fits when more text follows
             next_overflows = rect.height > 0 and y + 2 * line_h + spacing > rect.bottom + 6
             shown = self._ellipsize(f"{line} ...", active_font, rect.width) if next_overflows and idx < len(lines) - 1 else line
             surf = active_font.render(shown, True, color)
@@ -229,7 +208,6 @@ class UIRendererCore:
         border_radius: int = 0,
         border_width: int = 1,
     ) -> None:
-        """Draw a precision panel card with optional accent border (Ferrari design system)."""
         pygame.draw.rect(self.screen, bg_color, rect, border_radius=border_radius)
         if border_color is not None:
             pygame.draw.rect(self.screen, border_color, rect, width=border_width, border_radius=border_radius)

@@ -20,14 +20,11 @@ from src.game.ui_components import UIComponents
 from src.game.ui_effects import UIEffectState
 
 PAPER = (244, 244, 244)
-# Paragraphs as (line widths); the second one is the unsaved revision
 PARAGRAPHS: tuple[tuple[float, ...], ...] = ((1.0, 0.96, 0.98, 0.72), (0.68, 0.65, 0.50), (0.97, 0.88, 0.93, 0.40), (0.99, 0.94, 0.61))
 REVISED_PARAGRAPH = 1
 
 
 class DocumentWorkspaceSkin(UIComponents):
-    """Renders the `document_workspace` decision skin."""
-
     def _draw_skin_document_workspace(
         self,
         scenario: Scenario,
@@ -39,7 +36,6 @@ class DocumentWorkspaceSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render document_workspace simulation skin: assignment editor, simulated text lines, word count, decision cards."""
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
         oy = effects.vibration_offset[1] + effects.jitter_offset[1]
         self._draw_document_window((ox, oy), "Assignment Editor", "Draft status: Adequate — requirements met")
@@ -53,7 +49,6 @@ class DocumentWorkspaceSkin(UIComponents):
         return True
 
     def _draw_document_window(self, offset: tuple[int, int], mode: str, status: str) -> pygame.Rect:
-        """Draw the editor window with the draft on its page and return the page rect."""
         window = pygame.Rect(self.width // 2 - 460 + offset[0], self.CONTENT_TOP + offset[1], 920, 494)
         pygame.draw.rect(self.screen, (28, 28, 28), window, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_HAIRLINE, window, width=1, border_radius=0)
@@ -75,7 +70,6 @@ class DocumentWorkspaceSkin(UIComponents):
         return page
 
     def _draw_document_page(self, page: pygame.Rect) -> None:
-        """Draw the draft: a title, grey text lines, and one paragraph highlighted as an unsaved revision."""
         left = page.left + 45
         text_w = page.width - 90
         self._draw_text("Urban Green Space and Summer Air Temperature: A Field Study", self.font_body, (32, 32, 32), (left, page.top + 16))
@@ -86,7 +80,6 @@ class DocumentWorkspaceSkin(UIComponents):
         for index, widths in enumerate(PARAGRAPHS):
             revised = index == REVISED_PARAGRAPH
             if revised:
-                # The revision highlight is the caution yellow washed into the paper white, not a separate pastel
                 pygame.draw.rect(self.screen, self._mix(COLOR_TIMER_AMBER, PAPER, 0.72), (left - 4, line_y - 4, int(text_w * 0.72), len(widths) * 16 + 4), border_radius=0)
                 self._draw_tag("Unsaved edits: rev 4.2", (page.right - 20, line_y + 18), anchor="midright", ink=COLOR_BG, fill=self._mix(COLOR_TIMER_AMBER, PAPER, 0.85), border=self._mix(COLOR_TIMER_AMBER, COLOR_BG, 0.35), font=self.font_small)
             for width in widths:
@@ -95,9 +88,7 @@ class DocumentWorkspaceSkin(UIComponents):
             line_y += 18
 
     def _draw_post_wait_document_workspace(self, text: str, elapsed_fraction: float) -> None:
-        """Render the review wait: the same editor, a scan line over the page, and an unhurried status card."""
         page = self._draw_document_window((0, 0), "Review in progress", "Review pending")
-        # The scan line crosses the page once every 2.5 s of the 15 s wait
         scan_y = page.top + int(((elapsed_fraction * 6.0) % 1.0) * page.height)
         pygame.draw.line(self.screen, COLOR_ACCENT_CYAN, (page.left, scan_y), (page.right, scan_y), 3)
 

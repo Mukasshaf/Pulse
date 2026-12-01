@@ -28,14 +28,12 @@ ROUNDS = 6
 
 @dataclass(frozen=True)
 class StrategyCard:
-    """The described risk shown on one strategy card."""
-
     name: str
     protocol: str
     gain: str
     variance_label: str
-    variance: float  # share of the variance bar that is filled: wider spread, longer bar
-    history: list[int]  # gains of the rounds on record; the rest of the six are untracked
+    variance: float
+    history: list[int]
     bar_scale: float
     record: str
     risk_line: str
@@ -54,8 +52,6 @@ STRATEGIES: tuple[StrategyCard, ...] = (
 
 
 class TournamentBracketSkin(UIComponents):
-    """Renders the `tournament_bracket` decision skin."""
-
     def _draw_skin_tournament_bracket(
         self,
         scenario: Scenario,
@@ -67,7 +63,6 @@ class TournamentBracketSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render tournament_bracket simulation skin: tactical tournament dashboard, 3 strategy cards, incomplete info manipulation."""
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
         oy = effects.vibration_offset[1] + effects.jitter_offset[1]
 
@@ -76,7 +71,6 @@ class TournamentBracketSkin(UIComponents):
         self._draw_text("CURRENT DIVISION STANDING: TIER 1 BRACKET", self.font_lead, COLOR_ACCENT_CYAN, (header.left + 20, header.centery), midleft=True)
         self._draw_text("SEASON PLAYOFFS  •  MATCH 1 OF 1", self.font_mono_small, COLOR_TEXT_SECONDARY, (header.right - 20, header.centery), midright=True)
 
-        # 1 Hz pulse for the "rounds untracked" tags; it follows the decision clock
         pulse = (math.sin(time_remaining_s * 2.0 * math.pi) + 1.0) / 2.0
         card_w, gap = 376, 26
         for i, strategy in enumerate(STRATEGIES):
@@ -86,7 +80,6 @@ class TournamentBracketSkin(UIComponents):
         return True
 
     def _draw_strategy_card(self, card: pygame.Rect, index: int, strategy: StrategyCard, selected_index: int | None, pulse: float) -> None:
-        """Draw one strategy: projected gain, variance, the round history with its gaps, and the risk line."""
         style = self._draw_option_frame(card, index, selected_index, accent=strategy.colour)
         colour = self._mix(strategy.colour, COLOR_BG, 0.55) if style.passed else strategy.colour
         left, inner_w = card.left + 20, card.width - 40
@@ -110,7 +103,6 @@ class TournamentBracketSkin(UIComponents):
         self._draw_text(f"ROUND HISTORY ({on_record} OF {ROUNDS} ON RECORD)", self.font_small, style.sub_ink, (left, card.top + 200))
         self._draw_strategy_history(pygame.Rect(left, card.top + 228, inner_w, 96), strategy, colour)
 
-        # The record tag is steady when the history is complete and pulses when rounds are missing
         complete = on_record == ROUNDS
         tag_colour = colour if complete or style.passed else self._mix(colour, COLOR_BG, 0.35 * (1.0 - pulse))
         tag = pygame.Rect(left, card.top + 356, inner_w, 36)
@@ -123,7 +115,6 @@ class TournamentBracketSkin(UIComponents):
         self._draw_wrapped_text(strategy.summary, self.font_small, style.sub_ink, pygame.Rect(left, card.top + 438, inner_w, 60), spacing=2)
 
     def _draw_strategy_history(self, area: pygame.Rect, strategy: StrategyCard, colour: tuple[int, int, int]) -> None:
-        """Draw six round bars; a round with no record is an empty slot marked with a question mark."""
         bar_w = (area.width - (ROUNDS - 1) * 8) // ROUNDS
         base_y = area.bottom - 22
         for round_idx in range(ROUNDS):

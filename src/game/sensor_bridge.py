@@ -1,20 +1,10 @@
-"""Live and replayed sensor bridges for the Pulse engine (ESP32 serial stream or recorded CSV).
-
-Stream contract (firmware/firmware.ino, 115200 baud, 66.67 Hz):
-    sample_idx,timestamp_ms,pulse_raw,gsr_raw,acc_x,acc_y,acc_z
-
-A serial port can be opened by one process only. Two topologies are therefore supported:
-
-* Decoupled (primary data path): ``src/hardware/serial_reader.py`` owns the port and records the
-  session. The engine runs ``ReplayBridge(follow=True)`` on the CSV that serial_reader is writing.
-* Integrated: the engine owns the port through ``SerialBridge`` and writes the same CSV schema
-  serial_reader produces, so the recording is never lost.
-"""
+"""Live serial and replayed CSV sensor bridges for the Pulse engine."""
 from __future__ import annotations
 
 import contextlib
 import csv
 import importlib
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -44,8 +34,12 @@ from src.game.sensor_stream import (
     wall_ms,
 )
 
-# The stream and replay halves live in sensor_stream.py and sensor_replay.py; their public names stay importable here
+DEFAULT_UDP_HOST: str = "127.0.0.1"
+DEFAULT_UDP_PORT: int = 5087
+
 __all__ = [
+    "DEFAULT_UDP_HOST",
+    "DEFAULT_UDP_PORT",
     "KNOWN_USB_SERIAL_VIDS",
     "RECORD_FIELDNAMES",
     "BridgeSetup",
@@ -56,67 +50,95 @@ __all__ = [
     "SerialBridge",
     "SerialPortLike",
     "StreamBridge",
+    "UDPPort",
     "create_bridge",
     "list_candidate_ports",
     "load_recorded_rows",
     "open_serial_port",
-    "parse_sensor_line",
     "probe_port",
     "pyserial_available",
     "resolve_replay_source",
 ]
 
-# USB vendor IDs of the serial bridges found on ESP32 boards: CP210x, CH340/CH9102, FTDI, Espressif native USB
 KNOWN_USB_SERIAL_VIDS: frozenset[int] = frozenset({0x10C4, 0x1A86, 0x0403, 0x303A})
 
 
 class SerialPortLike(Protocol):
-    """The slice of a pyserial port the bridge needs; tests supply a fake."""
-
     def readline(self) -> bytes:
-        """Return one line, or empty bytes on timeout."""
         ...
 
     def close(self) -> None:
-        """Release the port."""
         ...
 
 
 class _RowWriter(Protocol):
-    """Structural type of a csv.writer object."""
-
     def writerow(self, row: Iterable[object]) -> object:
-        """Write one row."""
         ...
 
 
 PortOpener = Callable[[str, int], SerialPortLike]
 
 
-class SerialBridge(StreamBridge):
-    """Owns an ESP32 serial port, parses its stream on a background thread, and records every valid row."""
+class UDPPort:
+    def __init__(self, host: str = DEFAULT_UDP_HOST, port: int = DEFAULT_UDP_PORT, timeout: float = 0.25) -> None:
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind((self.host, self.port))
+        self._sock.settimeout(self.timeout)
+        self.closed: bool = False
 
+    def readline(self) -> bytes:
+        if self.closed:
+            return b""
+        try:
+            data, _ = self._sock.recvfrom(4096)
+            return data
+        except (socket.timeout, TimeoutError):
+            return b""
+        except OSError:
+            return b""
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        with contextlib.suppress(OSError):
+            self._sock.close()
+
+
+class SerialBridge(StreamBridge):
     def __init__(
         self,
-        port: SerialPortLike,
+        port: SerialPortLike | None = None,
         device: str = "",
         baud: int = 0,
         record_path: Path | None = None,
         clock_ms: Callable[[], int] | None = None,
+        host: str = DEFAULT_UDP_HOST,
+        udp_port: int = DEFAULT_UDP_PORT,
     ) -> None:
-        """Wrap an already-open port. record_path enables the serial_reader-compatible CSV recording."""
         super().__init__(clock_ms)
         self.device: str = device
         self.baud: int = baud
         self.record_path: Path | None = record_path
         self.error: str | None = None
-        self._port: SerialPortLike = port
+        if port is None:
+            self._port: SerialPortLike = UDPPort(host=host, port=udp_port)
+            if not self.device:
+                self.device = f"udp://{host}:{udp_port}"
+        else:
+            self._port = port
         self._stop: threading.Event = threading.Event()
         self._thread: threading.Thread | None = None
         self._closed: bool = False
         self._record_file: IO[str] | None = None
         self._record_writer: _RowWriter | None = None
         self._record_stack: contextlib.ExitStack[bool | None] = contextlib.ExitStack()
+        self._last_data_ts: float = time.monotonic()
+        self._no_data_banner_logged: bool = False
         if record_path is not None:
             record_path.parent.mkdir(parents=True, exist_ok=True)
             with contextlib.ExitStack() as stack:
@@ -126,11 +148,17 @@ class SerialBridge(StreamBridge):
                 handle.flush()
                 self._record_file = handle
                 self._record_writer = writer
-                # Header is on disk: keep the handle open for the session; close() releases it
                 self._record_stack = stack.pop_all()
 
+    @property
+    def is_data_unavailable(self) -> bool:
+        try:
+            from signal_quality_config import T7_BRIDGE_NO_DATA_S
+        except ImportError:
+            T7_BRIDGE_NO_DATA_S = 3.0
+        return time.monotonic() - self._last_data_ts > T7_BRIDGE_NO_DATA_S
+
     def _record(self, row: SensorRow) -> None:
-        """Append one row to the recording. A write failure stops recording but not telemetry."""
         if self._record_writer is None or self._record_file is None:
             return
         try:
@@ -144,7 +172,6 @@ class SerialBridge(StreamBridge):
             self._record_writer = None
 
     def read_once(self) -> bool:
-        """Read and process one line from the port. Return False when the port yielded nothing."""
         try:
             raw = self._port.readline()
         except (OSError, ValueError) as exc:
@@ -158,24 +185,23 @@ class SerialBridge(StreamBridge):
         if row is None:
             self.rows_rejected += 1
             return True
+        self._last_data_ts = time.monotonic()
+        self._no_data_banner_logged = False
         self._ingest(row, arrival_ms)
         self._record(row)
         return True
 
     def _run(self) -> None:
-        """Background loop: read until stopped or the port fails."""
         while not self._stop.is_set():
             if not self.read_once():
                 self._stop.wait(POLL_IDLE_S)
 
     def start(self) -> None:
-        """Start the background reader thread. Idempotent."""
         if self._thread is None and not self._closed:
             self._thread = threading.Thread(target=self._run, name="pulse-serial-bridge", daemon=True)
             self._thread.start()
 
     def close(self) -> None:
-        """Stop the reader, then release the port and the recording. Idempotent."""
         if self._closed:
             return
         self._closed = True
@@ -189,15 +215,12 @@ class SerialBridge(StreamBridge):
 
 @dataclass(frozen=True)
 class PortInfo:
-    """A serial port that looks like an ESP32 USB bridge."""
-
     device: str
     description: str
     vid: int
 
 
 def _load_module(name: str) -> ModuleType | None:
-    """Import an optional module, returning None when it is not installed."""
     try:
         return importlib.import_module(name)
     except ImportError:
@@ -205,15 +228,10 @@ def _load_module(name: str) -> ModuleType | None:
 
 
 def pyserial_available() -> bool:
-    """Return True when pyserial can be imported."""
     return _load_module("serial") is not None
 
 
 def list_candidate_ports(comports: Callable[[], Iterable[object]] | None = None) -> list[PortInfo]:
-    """Scan serial ports and keep those whose USB vendor ID belongs to a known ESP32 serial bridge.
-
-    Other ports (Bluetooth COM ports, unrelated instruments) are never opened by auto-detection.
-    """
     if comports is None:
         list_ports = _load_module("serial.tools.list_ports")
         if list_ports is None:
@@ -231,7 +249,6 @@ def list_candidate_ports(comports: Callable[[], Iterable[object]] | None = None)
 
 
 def open_serial_port(device: str, baud: int) -> SerialPortLike:
-    """Open a port the same way serial_reader.py does. Raises OSError if it is busy or missing."""
     serial_module = _load_module("serial")
     if serial_module is None:
         raise BridgeUnavailableError("pyserial is not installed (uv add pyserial)")
@@ -247,16 +264,11 @@ def probe_port(
     min_valid_rows: int = BRIDGE_PROBE_VALID_ROWS,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> tuple[SerialPortLike, int] | None:
-    """Negotiate a baud rate: return (open port, baud) for the first rate that yields valid rows.
-
-    The port is handed back open so the bridge can keep reading without a second open (and a
-    second board reset). Returns None when the port is busy or never produces the Pulse stream.
-    """
     for baud in bauds:
         try:
             port = opener(device, baud)
         except OSError:
-            continue  # busy (for example serial_reader.py already owns it) or unplugged
+            continue
         valid = 0
         deadline = monotonic() + timeout_s
         try:
@@ -275,8 +287,6 @@ def probe_port(
 
 @dataclass(frozen=True)
 class BridgeSetup:
-    """The bridge chosen for a session plus a one-line status for the operator."""
-
     bridge: BridgeInterface
     mode: str
     detail: str
@@ -288,30 +298,43 @@ def _serial_bridge_setup(
     record_path: Path | None,
     opener: PortOpener | None,
     comports: Callable[[], Iterable[object]] | None,
+    host: str = DEFAULT_UDP_HOST,
+    udp_port: int = DEFAULT_UDP_PORT,
 ) -> BridgeSetup:
-    """Find and open the ESP32 stream. Fall back to StubBridge unless the bridge is required."""
-    reason = "no ESP32-like serial port found"
-    if opener is None and not pyserial_available():
-        reason = "pyserial is not installed (uv add pyserial)"
-        devices: list[str] = []
-    else:
-        devices = [port] if port else [info.device for info in list_candidate_ports(comports)]
-    for device in devices:
-        probed = probe_port(device, opener if opener is not None else open_serial_port)
-        if probed is None:
-            reason = (
-                f"no valid sensor stream on {device} (port busy or not the Pulse firmware). "
-                "If serial_reader.py owns the port, use --bridge replay --bridge-follow --bridge-source <its CSV>"
-            )
-            continue
-        opened, baud = probed
-        bridge = SerialBridge(opened, device=device, baud=baud, record_path=record_path)
+    if opener is not None or comports is not None:
+        reason = "no ESP32-like serial port found"
+        if opener is None and not pyserial_available():
+            reason = "pyserial is not installed (uv add pyserial)"
+            devices: list[str] = []
+        else:
+            devices = [port] if port else [info.device for info in list_candidate_ports(comports)]
+        for device in devices:
+            probed = probe_port(device, opener if opener is not None else open_serial_port)
+            if probed is None:
+                reason = (
+                    f"no valid sensor stream on {device} (port busy or not the Pulse firmware). "
+                    "If serial_reader.py owns the port, use --bridge replay --bridge-follow --bridge-source <its CSV>"
+                )
+                continue
+            opened, baud = probed
+            bridge = SerialBridge(opened, device=device, baud=baud, record_path=record_path)
+            bridge.start()
+            recording = f", recording to {record_path}" if record_path is not None else ""
+            return BridgeSetup(bridge, "serial", f"live stream on {device} at {baud} baud{recording}")
+        if required:
+            raise BridgeUnavailableError(reason)
+        return BridgeSetup(StubBridge(), "stub", reason)
+
+    try:
+        bridge = SerialBridge(port=None, record_path=record_path, host=host, udp_port=udp_port)
         bridge.start()
         recording = f", recording to {record_path}" if record_path is not None else ""
-        return BridgeSetup(bridge, "serial", f"live stream on {device} at {baud} baud{recording}")
-    if required:
-        raise BridgeUnavailableError(reason)
-    return BridgeSetup(StubBridge(), "stub", reason)
+        return BridgeSetup(bridge, "serial", f"live stream via localhost UDP feed on {host}:{udp_port}{recording}")
+    except OSError as exc:
+        reason = f"unable to bind localhost UDP feed on {host}:{udp_port}: {exc}"
+        if required:
+            raise BridgeUnavailableError(reason) from exc
+        return BridgeSetup(StubBridge(), "stub", reason)
 
 
 def create_bridge(
@@ -322,14 +345,9 @@ def create_bridge(
     record_path: Path | None = None,
     opener: PortOpener | None = None,
     comports: Callable[[], Iterable[object]] | None = None,
+    host: str = DEFAULT_UDP_HOST,
+    udp_port: int = DEFAULT_UDP_PORT,
 ) -> BridgeSetup:
-    """Build the session bridge for a --bridge mode: auto, serial, replay, or stub.
-
-    auto   -- use the ESP32 if one answers, otherwise fall back to StubBridge (composure on STANDBY).
-    serial -- require the ESP32; raise BridgeUnavailableError if it cannot be opened.
-    replay -- feed from a recorded CSV, or follow a CSV that serial_reader.py is writing.
-    stub   -- no telemetry.
-    """
     if mode == "stub":
         return BridgeSetup(StubBridge(), "stub", "no sensor bridge requested")
     if mode == "replay":
@@ -340,5 +358,13 @@ def create_bridge(
         replay.start()
         return BridgeSetup(replay, "replay", f"{'following' if follow else 'replaying'} {path}")
     if mode in ("auto", "serial"):
-        return _serial_bridge_setup(mode == "serial", port, record_path, opener, comports)
+        return _serial_bridge_setup(
+            mode == "serial",
+            port,
+            record_path,
+            opener,
+            comports,
+            host=host,
+            udp_port=udp_port,
+        )
     raise BridgeUnavailableError(f"unknown bridge mode: {mode}")

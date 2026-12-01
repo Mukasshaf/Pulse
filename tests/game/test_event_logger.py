@@ -12,7 +12,6 @@ from src.game.event_logger import EventLogger, GameEvent
 
 
 def test_logger_initialization_and_header(tmp_output: Path) -> None:
-    """Verify CSV creation and 9-column schema compliance."""
     logger = EventLogger(tmp_output, "S01")
     logger.close()
 
@@ -36,11 +35,9 @@ def test_logger_initialization_and_header(tmp_output: Path) -> None:
 
 
 def test_single_and_multi_event_logging(tmp_output: Path) -> None:
-    """Verify row formatting, empty numerics, and metadata JSON serialization."""
     logger = EventLogger(tmp_output, "S02")
     now = int(time.time_ns() // 1_000_000)
 
-    # Event with None fields
     evt1 = GameEvent(
         unix_ts_ms=now,
         event_type=EventType.BASELINE_START,
@@ -54,7 +51,6 @@ def test_single_and_multi_event_logging(tmp_output: Path) -> None:
     )
     logger.log_event(evt1)
 
-    # Event with full fields
     evt2 = GameEvent(
         unix_ts_ms=now + 500,
         event_type=EventType.OPTION_SELECTED,
@@ -88,7 +84,6 @@ def test_single_and_multi_event_logging(tmp_output: Path) -> None:
 
 
 def test_domain_order_json(tmp_output: Path) -> None:
-    """Verify domain_order.json structure and contents."""
     logger = EventLogger(tmp_output, "S03")
     order = list(DomainID)
     logger.save_domain_order(order, seed=12345, start_ms=1700000000000)
@@ -104,7 +99,6 @@ def test_domain_order_json(tmp_output: Path) -> None:
 
 
 def test_thread_safety(tmp_output: Path) -> None:
-    """Verify concurrent writes from 10 threads do not corrupt CSV integrity."""
     logger = EventLogger(tmp_output, "S04")
     threads: list[threading.Thread] = []
 
@@ -135,5 +129,4 @@ def test_thread_safety(tmp_output: Path) -> None:
     logger.close()
 
     lines = (tmp_output / "events.csv").read_text(encoding="utf-8").strip().split("\n")
-    # 1 header + 100 rows
     assert len(lines) == 101

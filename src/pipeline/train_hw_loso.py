@@ -1,2 +1,2 @@
-"""[Mukasshaf Track] Pulse Pipeline module: train_hw_loso.py"""
+"""Hardware LOSO classifier training placeholder module."""
 from __future__ import annotations

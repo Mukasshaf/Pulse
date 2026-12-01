@@ -1,27 +1,4 @@
-"""
-condition_logger.py -- logs condition-transition timestamps for the Phase 3.1
-protocol, using the same unix_ts_ms clock reference that serial_reader.py
-already writes.
-
-Durations are fixed per workplan 3.1:
-    3 min baseline -> 3 min mental arithmetic -> 2 min Stroop
-No per-transition manual timing needed. The print() at each transition is
-the operator cue to verbally instruct the participant.
-
-Usage:
-    # Terminal 1 -- start sensor recording
-    python src/serial_reader.py --port /dev/ttyUSB0 --subject HW01
-
-    # Terminal 2 -- start condition logger at the same moment
-    python src/condition_logger.py HW01
-
-    Both write unix_ts_ms-aligned timestamps. hardware_loader.py joins
-    them on that shared clock to assign per-row condition labels.
-
-Output CSV schema:
-    condition, start_unix_ms, end_unix_ms
-"""
-
+"""Log Phase 3.1 protocol condition transition timestamps using the shared Unix clock."""
 import csv
 import os
 import sys
@@ -32,14 +9,6 @@ from condition_labels import CONDITION_DURATION_S, CONDITION_LABELS
 
 
 def run_session(subject_id: str, output_path: str) -> None:
-    """
-    Run the fixed 3.1 protocol schedule, printing operator cues at each
-    transition and writing a condition log CSV on completion.
-
-    Args:
-        subject_id:   Subject identifier string, e.g. "HW01".
-        output_path:  Path where the condition log CSV will be written.
-    """
     rows: list[tuple[str, str | int, str | int]] = [("condition", "start_unix_ms", "end_unix_ms")]
     t_ms = int(time.time() * 1000)
 
@@ -58,11 +27,9 @@ def run_session(subject_id: str, output_path: str) -> None:
 
         rows.append((condition, t_ms, end_ms))
 
-        # Block until this condition's window closes
         target = time.time() + duration_s
         while time.time() < target:
             remaining = target - time.time()
-            # Print countdown every 30s without blocking the sleep loop
             if remaining % 30 < 0.1 and remaining > 5:
                 print(f"    [{condition}] {int(remaining)}s remaining ...")
             time.sleep(0.05)
@@ -70,7 +37,6 @@ def run_session(subject_id: str, output_path: str) -> None:
         t_ms = end_ms
         print(f"    [{condition}] DONE.\n")
 
-    # Write output
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     with open(output_path, "w", newline="") as f:
         csv.writer(f).writerows(rows)

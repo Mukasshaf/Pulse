@@ -17,7 +17,6 @@ from src.game.ui_effects import (
 
 
 def test_jitter_bounds() -> None:
-    """Verify jitter offset never exceeds ±JITTER_MAX_PX across 1000 frames."""
     jitter = TextJitter()
     for elapsed in range(0, 10000, 10):
         dx, dy = jitter.get_offset(elapsed)
@@ -26,7 +25,6 @@ def test_jitter_bounds() -> None:
 
 
 def test_timer_bar_color_transitions() -> None:
-    """Verify timer bar color matches exact checkpoints at key fractions."""
     transition = TimerBarColorTransition()
     assert transition.get_color(1.0) == COLOR_TIMER_GREEN
     assert transition.get_color(0.333) == COLOR_TIMER_AMBER
@@ -35,7 +33,6 @@ def test_timer_bar_color_transitions() -> None:
 
 
 def test_screen_vibration_bounds() -> None:
-    """Verify vibration offset never exceeds ±VIBRATION_MAX_PX."""
     vib = ScreenVibration()
     for elapsed in range(0, 5000, 16):
         dx, dy = vib.get_offset(elapsed, intensity=1.0)
@@ -44,7 +41,6 @@ def test_screen_vibration_bounds() -> None:
 
 
 def test_button_flash_lifecycle() -> None:
-    """Verify 200ms duration and state reset for button flash."""
     flash = ButtonFlash()
     assert flash.is_flashing() is False
 
@@ -59,7 +55,6 @@ def test_button_flash_lifecycle() -> None:
 
 
 def test_radial_shatter_effect() -> None:
-    """Verify 12-particle radial rectangular shatter dispersal and lifecycle."""
     import pygame
 
     from src.game.ui_effects import RadialShatterEffect
@@ -72,12 +67,10 @@ def test_radial_shatter_effect() -> None:
     assert shatter.is_active is True
     assert len(shatter.particles) == 12
 
-    # Verify particles move outwards radially
     surface = pygame.Surface((1280, 720))
     shatter.update(100)
     shatter.draw(surface)
     assert shatter.is_active is True
 
-    # After full duration, effect expires
     shatter.update(500)
     assert shatter.is_active is False

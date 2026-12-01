@@ -23,23 +23,26 @@ from src.game.constants import (
 )
 from src.game.engine import GameEngine, SessionConfig
 from src.game.engine_state import session_output_dir
-from src.game.sensor_bridge import create_bridge
+from src.game.sensor_bridge import (
+    DEFAULT_UDP_HOST,
+    DEFAULT_UDP_PORT,
+    create_bridge,
+)
 
 SENSOR_RECORDING_NAME: str = "sensor_stream.csv"
 
 
 @dataclass(frozen=True)
 class BridgeOptions:
-    """Sensor-bridge selection parsed from the command line."""
-
     mode: str
     port: str | None
     source: Path | None
     follow: bool
+    udp_host: str = DEFAULT_UDP_HOST
+    udp_port: int = DEFAULT_UDP_PORT
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """Define the command line interface."""
     parser = argparse.ArgumentParser(
         description="Pulse Gamification Engine — 7-Domain Biosignal Stress Protocol",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -88,7 +91,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--bridge",
         choices=["auto", "serial", "stub", "replay"],
         default="auto",
-        help="Sensor bridge: auto = ESP32 if it answers, else stub; serial = require the ESP32; "
+        help="Sensor bridge: auto = ESP32 localhost feed if available, else stub; serial = require live feed; "
         "replay = feed from a recorded CSV; stub = no telemetry",
     )
     parser.add_argument(
@@ -108,11 +111,22 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --bridge replay: tail a CSV that serial_reader.py is writing (it keeps the port)",
     )
+    parser.add_argument(
+        "--bridge-udp-host",
+        type=str,
+        default=DEFAULT_UDP_HOST,
+        help="Localhost address for live UDP sensor feed",
+    )
+    parser.add_argument(
+        "--bridge-udp-port",
+        type=int,
+        default=DEFAULT_UDP_PORT,
+        help="Localhost port for live UDP sensor feed",
+    )
     return parser
 
 
 def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptions]:
-    """Parse command line arguments into the session configuration and the bridge selection."""
     parser = _build_parser()
     args = parser.parse_args(argv)
     if not re.match(SUBJECT_ID_PATTERN, args.subject):
@@ -120,7 +134,6 @@ def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptio
     if args.bridge == "replay" and args.bridge_source is None:
         parser.error("--bridge replay needs --bridge-source")
 
-    # Parse window size
     try:
         parts = args.window_size.lower().split("x")
         w = int(parts[0])
@@ -146,20 +159,24 @@ def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptio
         min_active_epoch_s=0 if args.no_exposure_floor else MIN_ACTIVE_EPOCH_S,
         inter_domain_rest_s=float(INTER_DOMAIN_REST_EXTENDED_S if args.extended_rest else INTER_DOMAIN_REST_S),
     )
-    bridge = BridgeOptions(mode=args.bridge, port=args.bridge_port, source=args.bridge_source, follow=args.bridge_follow)
+    bridge = BridgeOptions(
+        mode=args.bridge,
+        port=args.bridge_port,
+        source=args.bridge_source,
+        follow=args.bridge_follow,
+        udp_host=args.bridge_udp_host,
+        udp_port=args.bridge_udp_port,
+    )
     return (config, bridge)
 
 
 def parse_args() -> SessionConfig:
-    """Parse command line arguments and generate initial SessionConfig."""
     return parse_cli()[0]
 
 
 def main() -> None:
-    """Initialize the sensor bridge and display, then run the engine with top-level error trapping."""
     config, bridge_options = parse_cli()
 
-    # The bridge is probed before the window opens so a multi-second port scan never shows a frozen screen
     try:
         setup = create_bridge(
             bridge_options.mode,
@@ -167,6 +184,8 @@ def main() -> None:
             source=bridge_options.source,
             follow=bridge_options.follow,
             record_path=session_output_dir(config) / SENSOR_RECORDING_NAME,
+            host=bridge_options.udp_host,
+            udp_port=bridge_options.udp_port,
         )
     except PulseEngineError as exc:
         print(f"PulseEngineError occurred: {exc}", file=sys.stderr)

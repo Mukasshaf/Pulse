@@ -1,23 +1,4 @@
-"""
-eval_zero_shot.py -- Phase 3, §3.2 Task 4.
-
-Zero-shot evaluation: run the WESAD-trained RF classifier directly on
-hardware-derived features. No retraining — the model's weights are frozen
-as trained on WESAD. Reports accuracy and F1-macro to quantify the
-domain-adaptation gap before hardware-only retraining.
-
-Usage:
-    python eval_zero_shot.py \
-        --model  outputs/models/classifier.pkl \
-        --features outputs/features/hw/  \
-        [--out outputs/results/zero_shot_result.json]
-
-    The --features directory must contain one CSV per subject following the
-    workplan convention: labeled_S{id}_hw.csv (produced by features.py on
-    hardware data via hardware_loader.load_labeled_hardware_csv + preprocess_hardware
-    + extract_window_features).
-"""
-
+"""Zero-shot evaluation of the WESAD-trained Random Forest classifier on hardware features."""
 import argparse
 import json
 import pickle
@@ -37,7 +18,6 @@ from classifier import FEATURE_COLS
 
 
 def load_hw_features(features_dir: str) -> pd.DataFrame:
-    """Load all labeled_S*_hw.csv files from features_dir into one DataFrame."""
     feat_dir = Path(features_dir)
     files = sorted(feat_dir.glob("labeled_*_hw.csv"))
     if not files:
@@ -52,13 +32,11 @@ def load_hw_features(features_dir: str) -> pd.DataFrame:
 
 
 def run_zero_shot(model_path: str, features_dir: str, out_path: str | None) -> dict:
-    # Load model
     with open(model_path, "rb") as f:
         clf = pickle.load(f)
     print(f"  WESAD model loaded: {Path(model_path).name}")
     print(f"  Model type: {type(clf).__name__}")
 
-    # Load hardware features
     df = load_hw_features(features_dir)
     df = df[df["label"].isin([1, 2])].dropna(subset=FEATURE_COLS).reset_index(drop=True)
 
@@ -74,7 +52,6 @@ def run_zero_shot(model_path: str, features_dir: str, out_path: str | None) -> d
     print(f"\n  Hardware windows: {len(df)} total  ({n_base} baseline, {n_stress} stress)")
     print(f"  Subjects: {sorted(set(sids))}")
 
-    # Zero-shot predict
     y_pred = clf.predict(X)
 
     acc   = float(accuracy_score(y_true, y_pred))

@@ -24,8 +24,6 @@ REMARK = ("Your approach throughout this term has been... ", "? atypical ?", " c
 
 
 class NotificationStackSkin(UIComponents):
-    """Renders the `notification_stack` decision skin and its wait screen from one shared lock screen."""
-
     def _draw_skin_notification_stack(
         self,
         scenario: Scenario,
@@ -37,11 +35,9 @@ class NotificationStackSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render notification_stack simulation skin: minimalist lockscreen notification and 3 draft responses."""
         offset = (effects.vibration_offset[0] + effects.jitter_offset[0], effects.vibration_offset[1] + effects.jitter_offset[1])
         notice = self._draw_lockscreen(offset, dimmed=False)
 
-        # Reply drafts: the words the participant would send, exactly as logged, with no label on what they mean
         self._draw_text("REPLY DRAFTS", self.font_mono_small, COLOR_TEXT_SECONDARY, (notice.left, notice.bottom + 22), midleft=True)
         card_h, gap = 92, 12
         for i, opt in enumerate(scenario.options):
@@ -51,13 +47,11 @@ class NotificationStackSkin(UIComponents):
         return True
 
     def _draw_lockscreen(self, offset: tuple[int, int], dimmed: bool) -> pygame.Rect:
-        """Draw the lock screen with the one notification on it and return the notification's rect."""
         cx = self.width // 2 + offset[0]
         top = self.CONTENT_TOP + offset[1]
         self._draw_text("23:42", self.font_title, (150, 150, 150) if dimmed else (219, 219, 219), (cx, top + 12), center=True)
         self._draw_text("Friday, September 19  •  Midterm Assessment Period", self.font_small, COLOR_TEXT_MUTED if dimmed else (140, 140, 140), (cx, top + 40), center=True)
 
-        # Status icons: signal bars and battery
         stat_x = self.width - self.MARGIN - 86 + offset[0]
         for bar in range(4):
             bar_h = 4 + bar * 3
@@ -75,7 +69,6 @@ class NotificationStackSkin(UIComponents):
         self._draw_text("now", self.font_small, COLOR_TEXT_SECONDARY, (notice.right - 20, notice.top + 26), midright=True)
         pygame.draw.line(self.screen, COLOR_HAIRLINE, (notice.left + 20, notice.top + 68), (notice.right - 20, notice.top + 68), 1)
 
-        # The remark, with the one word that carries it set apart in the info token
         prefix, word, suffix = REMARK
         line_y = notice.top + 102
         body_ink = (130, 130, 130) if dimmed else (227, 227, 227)
@@ -86,7 +79,6 @@ class NotificationStackSkin(UIComponents):
         return notice
 
     def _draw_lockscreen_seal(self, center: tuple[int, int]) -> None:
-        """Draw the sender's neutral institutional seal."""
         pygame.draw.circle(self.screen, (42, 42, 42), center, 18)
         pygame.draw.circle(self.screen, (167, 167, 167), center, 18, width=2)
         pygame.draw.circle(self.screen, (167, 167, 167), center, 14, width=1)
@@ -98,7 +90,6 @@ class NotificationStackSkin(UIComponents):
         pygame.draw.polygon(self.screen, (167, 167, 167), star)
 
     def _draw_post_wait_notification_stack(self, text: str, elapsed_fraction: float) -> None:
-        """Render the wait after a reply is sent: the same lock screen, the message unanswered, and no information."""
         notice = self._draw_lockscreen((0, 0), dimmed=True)
         sent = pygame.Rect(notice.right - 300, notice.bottom + 18, 300, 40)
         pygame.draw.rect(self.screen, (40, 40, 40), sent, border_radius=0)

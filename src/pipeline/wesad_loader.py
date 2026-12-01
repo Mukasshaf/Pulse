@@ -1,18 +1,16 @@
-
-
+"""Load and unpack synchronized WESAD subject pickle arrays and labels."""
 import pickle
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-#  Sampling rates 
 FS = {
     "bvp":   64,
     "eda":    4,
     "acc":   32,
     "temp":   4,
-    "label": 700,   
+    "label": 700,
 }
 
 LABEL_NAMES = {
@@ -24,9 +22,7 @@ LABEL_NAMES = {
 }
 
 
-#  Core loader 
 def load_subject(subject_id: int, data_dir: str | Path = "data/WESAD") -> dict[str, Any]:
-    
     pkl_path = Path(data_dir) / f"S{subject_id}" / f"S{subject_id}.pkl"
 
     if not pkl_path.exists():
@@ -42,7 +38,7 @@ def load_subject(subject_id: int, data_dir: str | Path = "data/WESAD") -> dict[s
 
     bvp  = wrist["BVP"].flatten().astype(np.float32)
     eda  = wrist["EDA"].flatten().astype(np.float32)
-    acc  = wrist["ACC"].astype(np.float32)          # shape (K, 3)
+    acc  = wrist["ACC"].astype(np.float32)
     label_700hz = raw["label"].flatten().astype(np.int8)
 
     labels = {
@@ -64,7 +60,6 @@ def load_subject(subject_id: int, data_dir: str | Path = "data/WESAD") -> dict[s
 
 def _resample_labels(labels_src: np.ndarray, fs_src: int,
                      fs_dst: int, target_len: int) -> np.ndarray:
-   
     n_src = len(labels_src)
     dst_indices = np.arange(target_len)
     src_indices = np.round(dst_indices * (fs_src / fs_dst)).astype(int)
@@ -73,10 +68,8 @@ def _resample_labels(labels_src: np.ndarray, fs_src: int,
     return resampled
 
 
-# ── Condition extraction ─────────────────────────────────────────────────────
 def get_condition_segments(subject: dict[str, Any], signal: str = "bvp",
                            condition: int = 2) -> list[dict[str, Any]]:
-   
     sig_data = subject[signal]
     sig_labels = subject["labels"][signal]
     fs = subject["fs"][signal]
@@ -115,7 +108,6 @@ def get_stress(subject: dict[str, Any], signal: str = "bvp") -> np.ndarray:
     return first
 
 
-#  Summary
 def summary(subject: dict[str, Any]) -> None:
     sid = subject["sid"]
     fs  = subject["fs"]
@@ -147,7 +139,6 @@ def summary(subject: dict[str, Any]) -> None:
     print(f"{'='*50}\n")
 
 
-#  CLI quick-check 
 if __name__ == "__main__":
     import sys
 
@@ -158,7 +149,6 @@ if __name__ == "__main__":
     subject = load_subject(sid, data_dir)
     summary(subject)
 
-    # Quick label alignment check
     bvp_len = len(subject["bvp"])
     lab_len = len(subject["labels"]["bvp"])
     print(f"  Label alignment check: BVP samples={bvp_len}, label array={lab_len}",

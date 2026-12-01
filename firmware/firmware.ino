@@ -1,14 +1,4 @@
-﻿/*
- * Pulse ESP32 Firmware — Fixed 66.67 Hz Biosignal Acquisition
- *
- * Sensors:
- * - Analog Pulse Sensor: GPIO 35
- * - Grove GSR: GPIO 34 (ADC1_CHANNEL_6)
- * - MPU-6050 (I2C): SDA GPIO 21, SCL GPIO 22
- *
- * Output format (CSV via Serial @ 115200 baud):
- * sample_idx,timestamp_ms,pulse_raw,gsr_raw,acc_x,acc_y,acc_z
- */
+﻿// Fixed 66.67 Hz ESP32 acquisition for PPG (GPIO 35), GSR (GPIO 34), and MPU-6050 (I2C 0x68).
 
 #include <Wire.h>
 
@@ -16,7 +6,7 @@
 #define GSR_PIN 34
 #define MPU_ADDR 0x68
 
-const unsigned long SAMPLE_INTERVAL_US = 15000; // 15 ms = 66.67 Hz
+const unsigned long SAMPLE_INTERVAL_US = 15000;
 unsigned long last_sample_us = 0;
 unsigned long sample_idx = 0;
 
@@ -26,8 +16,8 @@ void setup() {
 
   Wire.begin(21, 22);
   Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x6B); // PWR_MGMT_1 register
-  Wire.write(0);    // Wake up MPU-6050
+  Wire.write(0x6B);
+  Wire.write(0);
   Wire.endTransmission(true);
 
   pinMode(PULSE_PIN, INPUT);

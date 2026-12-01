@@ -36,13 +36,10 @@ from src.game.ui_effects import UIEffectState
 
 
 def _state(engine: GameEngine) -> EngineState:
-    """Read the state through a call: mypy would otherwise narrow the attribute across a transition."""
     return engine._current_state
 
 
 class _FakeBridge:
-    """Bridge returning a caller-controlled MPU variance and recording its own shutdown."""
-
     def __init__(self, value: float | None) -> None:
         self.value: float | None = value
         self.closed: bool = False
@@ -96,10 +93,9 @@ def _rows(tmp_path: Path, event_type: EventType) -> list[dict[str, str]]:
 
 
 def test_inter_domain_rest_default_and_extended(tmp_path: Path) -> None:
-    """Verify the wash-out between domains is 30 s by default and 60 s when extended."""
     for folder, rest_s, expected_ms in (("default", None, INTER_DOMAIN_REST_S * 1000), ("extended", float(INTER_DOMAIN_REST_EXTENDED_S), 60000)):
         engine = _engine(tmp_path / folder, DomainID.RULE_AMBIGUITY, rest_s=rest_s)
-        engine._domains = engine._domains * 2  # a second domain so the last scenario is followed by INTER_REST
+        engine._domains = engine._domains * 2
         _to_decision(engine, 1)
         engine._transition_to(EngineState.FEEDBACK)
         engine._update(4500)
@@ -113,7 +109,6 @@ def test_inter_domain_rest_default_and_extended(tmp_path: Path) -> None:
 
 
 def test_cli_defaults_enable_every_guarantee_and_flags_override() -> None:
-    """Verify a plain launch is a full-protocol session and each flag maps to its option."""
     config, bridge = parse_cli(["--subject", "S01"])
     assert config.hold_full_decision is True
     assert config.min_priming_s == MIN_PRIMING_DURATION_S
@@ -137,13 +132,12 @@ def test_cli_defaults_enable_every_guarantee_and_flags_override() -> None:
 
 
 def test_engine_closes_bridge_and_reports_lost_telemetry(tmp_path: Path) -> None:
-    """Verify a silent bridge returns the display to standby and shutdown releases the bridge."""
     bridge = _FakeBridge(0.2)
     engine = _engine(tmp_path, DomainID.SOCIAL_EVALUATION, bridge=bridge)
     _to_decision(engine, 0)
     engine._update(250)
     assert engine._telemetry_live is True
-    bridge.value = None  # sensor unplugged
+    bridge.value = None
     engine._update(250)
     assert engine._telemetry_live is False
     engine._render()
@@ -152,7 +146,6 @@ def test_engine_closes_bridge_and_reports_lost_telemetry(tmp_path: Path) -> None
 
 
 def test_mist_item_timeout_is_logged_as_an_incorrect_answer(tmp_path: Path) -> None:
-    """Verify an item left unanswered past its countdown is scored, logged, and replaced."""
     engine = _engine(tmp_path, DomainID.ACADEMIC_PRESSURE)
     _to_decision(engine, 0)
     runner = engine._mist_runner
@@ -165,7 +158,7 @@ def test_mist_item_timeout_is_logged_as_an_incorrect_answer(tmp_path: Path) -> N
     engine._update(1)
     assert runner.timeout_count == 1
     assert runner.get_current_problem() is not first_problem
-    assert engine._ui_effects.is_flashing is False  # flash flag is refreshed at the start of the next frame
+    assert engine._ui_effects.is_flashing is False
     engine._update(1)
     assert engine._ui_effects.is_flashing is True
     assert _state(engine) is EngineState.DECISION
@@ -181,21 +174,19 @@ def test_mist_item_timeout_is_logged_as_an_incorrect_answer(tmp_path: Path) -> N
 
 
 def test_bart_pumps_are_paced_and_log_the_pressure_curve(tmp_path: Path) -> None:
-    """Verify a pump inside the cooldown is ignored and every accepted pump records its hazard."""
-    # Seed 7 survives the first two pumps (seed 42 bursts on the second, at a 5% hazard)
     engine = _engine(tmp_path, DomainID.RISK_REWARD, seed=7)
     _to_decision(engine, 1)
     runner = engine._bart_runner
     assert runner is not None
 
     engine._handle_input(_key(pygame.K_2))
-    engine._handle_input(_key(pygame.K_2))  # still publishing: ignored
+    engine._handle_input(_key(pygame.K_2))
     assert runner.pump_count == 1
     engine._update(BART_PUMP_COOLDOWN_MS)
     engine._handle_input(_key(pygame.K_2))
     assert runner.pump_count == 2
     engine._update(BART_PUMP_COOLDOWN_MS)
-    engine._handle_input(_key(pygame.K_1))  # secure
+    engine._handle_input(_key(pygame.K_1))
     assert _state(engine) is EngineState.FEEDBACK
     engine._shutdown()
 
@@ -216,7 +207,6 @@ def _rosso_pixels(surface: pygame.Surface) -> int:
 
 
 def test_mist_item_countdown_bar_drains_and_turns_rosso_near_expiry(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify the exam skin shows the per-item countdown, in Rosso only once the item is about to expire."""
     scenario = domain_registry[0].scenarios[0]
     assert scenario.math_problems is not None
     renderer = UIRenderer(screen)
@@ -228,16 +218,15 @@ def test_mist_item_countdown_bar_drains_and_turns_rosso_near_expiry(screen: pyga
         return _rosso_pixels(screen)
 
     baseline = rosso_after(0)
-    assert rosso_after(MIST_ITEM_LIMIT_START_MS // 2) == baseline  # half the item time left: bar is ink, not Rosso
+    assert rosso_after(MIST_ITEM_LIMIT_START_MS // 2) == baseline
     at_20_pct = rosso_after(int(MIST_ITEM_LIMIT_START_MS * 0.3)) - baseline
     at_10_pct = rosso_after(int(MIST_ITEM_LIMIT_START_MS * 0.1)) - baseline
     assert runner.get_item_time_fraction() <= MIST_ITEM_BAR_RED_FRACTION
     assert at_20_pct > at_10_pct > 0
-    assert abs(at_20_pct - 2 * at_10_pct) <= 24  # the Rosso bar shortens in proportion to the time left
+    assert abs(at_20_pct - 2 * at_10_pct) <= 24
 
 
 def test_bart_pacing_cooldown_is_shown_on_the_pump_card(screen: pygame.Surface, domain_registry: list[Domain]) -> None:
-    """Verify the pump card reads as busy while a pump is inside its cooldown, and as live once it has elapsed."""
     scenario = domain_registry[3].scenarios[1]
     assert scenario.bart_config is not None
     renderer = UIRenderer(screen)

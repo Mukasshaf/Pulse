@@ -17,7 +17,6 @@ from src.game.sensor_stream import (
 
 
 def load_recorded_rows(source: Path) -> list[SensorRow]:
-    """Load every valid row from a firmware-format or serial_reader-format CSV."""
     rows: list[SensorRow] = []
     with open(source, encoding="utf-8") as handle:
         for line in handle:
@@ -28,15 +27,11 @@ def load_recorded_rows(source: Path) -> list[SensorRow]:
 
 
 def _row_time_ms(row: SensorRow) -> int:
-    """Return the timeline position of a recorded row (host clock if present, else device clock)."""
     return row.unix_ts_ms if row.unix_ts_ms > 0 else row.timestamp_ms
 
 
 class ReplayBridge(StreamBridge):
-    """Feeds the engine from a sensor CSV: paced replay of a recording, or live follow of a growing file."""
-
     def __init__(self, source: Path, follow: bool = False, clock_ms: Callable[[], int] | None = None) -> None:
-        """Open the source. follow=True tails rows that serial_reader.py appends from now on."""
         super().__init__(clock_ms)
         self.source: Path = source
         self.follow: bool = follow
@@ -51,12 +46,11 @@ class ReplayBridge(StreamBridge):
         if follow:
             with contextlib.ExitStack() as stack:
                 handle = stack.enter_context(open(source, encoding="utf-8"))
-                handle.seek(0, 2)  # only rows written after the game starts are live
+                handle.seek(0, 2)
                 self._follow_file = handle
                 self._follow_stack = stack.pop_all()
 
     def advance(self) -> int:
-        """Replay mode: ingest every recorded row that is due by now. Return how many were ingested."""
         if self.follow or not self._rows:
             return 0
         now_ms = self._clock_ms()
@@ -75,7 +69,6 @@ class ReplayBridge(StreamBridge):
         return ingested
 
     def poll_follow(self) -> int:
-        """Follow mode: ingest every complete line appended since the last poll. Return how many."""
         if self._follow_file is None:
             return 0
         ingested = 0
@@ -85,7 +78,7 @@ class ReplayBridge(StreamBridge):
             if not line:
                 break
             if not line.endswith("\n"):
-                self._follow_file.seek(position)  # partial row: wait for the writer to finish it
+                self._follow_file.seek(position)
                 break
             row = parse_sensor_line(line, self._clock_ms())
             if row is None:
@@ -96,11 +89,9 @@ class ReplayBridge(StreamBridge):
         return ingested
 
     def is_finished(self) -> bool:
-        """Return True once a non-follow replay has emitted every row."""
         return not self.follow and self._cursor >= len(self._rows)
 
     def _run(self) -> None:
-        """Background loop: pace the replay or tail the file until stopped."""
         while not self._stop.is_set() and not self.is_finished():
             if self.follow:
                 self.poll_follow()
@@ -109,13 +100,11 @@ class ReplayBridge(StreamBridge):
             self._stop.wait(POLL_IDLE_S)
 
     def start(self) -> None:
-        """Start the background feeder thread. Idempotent."""
         if self._thread is None and not self._closed:
             self._thread = threading.Thread(target=self._run, name="pulse-replay-bridge", daemon=True)
             self._thread.start()
 
     def close(self) -> None:
-        """Stop the feeder and release the file. Idempotent."""
         if self._closed:
             return
         self._closed = True
@@ -126,7 +115,6 @@ class ReplayBridge(StreamBridge):
 
 
 def resolve_replay_source(source: Path) -> Path:
-    """Return the CSV to replay. A directory resolves to its newest recording."""
     if source.is_file():
         return source
     if source.is_dir():

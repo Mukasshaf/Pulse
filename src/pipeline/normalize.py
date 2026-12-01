@@ -1,5 +1,4 @@
-
-
+"""Z-score normalize physiological features per subject against their baseline windows."""
 import os
 import sys
 from pathlib import Path
@@ -22,10 +21,7 @@ META_COLS = [
 ]
 
 
-#  Core normalization 
-
 def normalize_subject(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    
     baseline = df[df["label"] == 1][FEATURE_COLS]
 
     if len(baseline) == 0:
@@ -39,10 +35,8 @@ def normalize_subject(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     sigma = sigma.replace(0.0, 1e-6)
 
-
     features_norm = (df[FEATURE_COLS] - mu) / sigma
 
-    # Assemble output
     df_norm = df[META_COLS].copy()
     df_norm = pd.concat([df_norm, features_norm], axis=1)
 
@@ -54,8 +48,6 @@ def normalize_subject(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     return df_norm, baseline_stats
 
-
-# Save / load
 
 def save_normalized(df_raw: pd.DataFrame,
                     df_norm: pd.DataFrame,
@@ -95,16 +87,9 @@ def load_normalized(sid: int,
     )
 
 
-#  Validation
-
 def normalization_summary(df_raw: pd.DataFrame,
                           df_norm: pd.DataFrame,
                           baseline_stats: pd.DataFrame) -> None:
-    """
-    Prints two checks:
-    1. Baseline z-scores should be ~ 0 mean, ~ 1 std
-    2. Stress z-scores should differ from baseline (activation signal)
-    """
     sid = df_raw["sid"].iloc[0]
     print(f"\n{'='*60}")
     print(f"  Normalization Validation — S{sid}")
@@ -137,8 +122,6 @@ def normalization_summary(df_raw: pd.DataFrame,
         print(f"  {row['feature']:<16} {row['mu']:>10.4f} {row['sigma']:>10.4f}")
     print()
 
-
-# CLI
 
 if __name__ == "__main__":
     sid      = int(sys.argv[1]) if len(sys.argv) > 1 else 2

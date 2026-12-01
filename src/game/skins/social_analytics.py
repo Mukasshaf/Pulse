@@ -23,8 +23,6 @@ from src.game.ui_effects import UIEffectState
 
 
 class SocialAnalyticsSkin(UIComponents):
-    """Renders the `social_analytics` decision skin."""
-
     def _draw_skin_social_analytics(
         self,
         scenario: Scenario,
@@ -36,7 +34,6 @@ class SocialAnalyticsSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render social_analytics simulation skin: creator studio, reach meter, suspension risk gauge, BART controls."""
         if bart_runner is None:
             return False
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
@@ -61,13 +58,11 @@ class SocialAnalyticsSkin(UIComponents):
         return True
 
     def _draw_analytics_dashboard(self, panel: pygame.Rect, runner: BARTRunner) -> None:
-        """Draw the live dashboard: reach, the row of posts published so far, and the suspension-risk gauge."""
         instability = runner.get_instability_fraction()
         secured = runner.is_secured
         self._draw_text("REACH SECURED (IMPRESSIONS)" if secured else "ACCUMULATED AUDIENCE REACH (IMPRESSIONS)", self.font_small, COLOR_TEXT_SECONDARY, (panel.centerx, panel.top + 32), center=True)
         self._draw_text(f"{runner.current_value:,}", self.font_hero, COLOR_TIMER_GREEN if secured else COLOR_ACCENT_CYAN, (panel.centerx, panel.top + 76), center=True)
 
-        # One slot per possible post: filled once published, a progress fill while the newest one is going out
         max_posts = runner.config.max_pumps
         slot_w, slot_gap = 46, 8
         row_left = panel.centerx - (max_posts * slot_w + (max_posts - 1) * slot_gap) // 2
@@ -109,7 +104,6 @@ class SocialAnalyticsSkin(UIComponents):
         self._draw_text("Each post adds reach. Each post is more likely to be flagged than the last.", self.font_small, (140, 140, 140), (panel.centerx, panel.bottom - 36), center=True)
 
     def _draw_analytics_suspension(self, panel: pygame.Rect) -> None:
-        """Replace the whole dashboard with the suspension notice, so no stale figure shows around it."""
         pygame.draw.rect(self.screen, (19, 19, 19), panel, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_TIMER_RED, panel, width=1, border_radius=0)
         self._draw_text("ACCOUNT SUSPENDED", self.font_hero, COLOR_TIMER_RED, (panel.centerx, panel.top + 96), center=True)
@@ -119,7 +113,6 @@ class SocialAnalyticsSkin(UIComponents):
         self._draw_text("Reach: 0 impressions  |  Account standing: suspended", self.font_small, COLOR_SEMANTIC_WARNING, (panel.centerx, panel.top + 280), center=True)
 
     def _draw_analytics_actions(self, scenario: Scenario, runner: BARTRunner, selected_index: int | None, offset: tuple[int, int]) -> None:
-        """Draw the two action cards. The post key is muted while the previous post is still publishing."""
         over = runner.is_burst or runner.is_secured
         labels = [opt.text for opt in scenario.options] + ["STOP POSTING", "POST ANOTHER"]
         top = 600 + offset[1]

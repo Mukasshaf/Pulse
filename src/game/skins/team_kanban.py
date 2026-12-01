@@ -35,14 +35,11 @@ COLUMN_GAP = 14
 
 
 class TeamKanbanSkin(UIComponents):
-    """Renders the `team_kanban` decision skin."""
-
     def _draw_skin_team_kanban(
         self, scenario: Scenario, time_remaining_s: float, selected_index: int | None,
         effects: UIEffectState, mist_runner: MISTRunner | None, bart_runner: BARTRunner | None,
         reward_runner: RewardAccumulator | None, composure_fraction: float | None,
     ) -> bool:
-        """Render team_kanban simulation skin: project board showing unanimous blame attribution."""
         jx, jy = effects.jitter_offset
         left = self.MARGIN + jx
         top = self.CONTENT_TOP + jy
@@ -57,7 +54,6 @@ class TeamKanbanSkin(UIComponents):
         return True
 
     def _draw_kanban_board(self, left: int, top: int) -> None:
-        """Draw the four module cards and, under each, the teammate review that attributes the failure."""
         card_w = (self.width - 2 * self.MARGIN - 3 * COLUMN_GAP) // 4
         for k, (title, status, grade, passed) in enumerate(MODULES):
             card = pygame.Rect(left + k * (card_w + COLUMN_GAP), top, card_w, 78)
@@ -74,7 +70,6 @@ class TeamKanbanSkin(UIComponents):
             card = pygame.Rect(left + k * (card_w + COLUMN_GAP), top + 110, card_w, 108)
             pygame.draw.rect(self.screen, (32, 32, 32), card, border_radius=0)
             pygame.draw.rect(self.screen, COLOR_HAIRLINE, card, width=1, border_radius=0)
-            # Avatar: neutral plate, teammates are told apart by initial and name rather than by hue
             pygame.draw.circle(self.screen, COLOR_TEXT_MUTED, (card.left + 24, card.top + 22), 12)
             self._draw_text(initial, self.font_small, COLOR_TEXT_PRIMARY, (card.left + 24, card.top + 22), center=True)
             self._draw_text(name, self.font_small, COLOR_TEXT_PRIMARY, (card.left + 44, card.top + 12))
@@ -85,7 +80,6 @@ class TeamKanbanSkin(UIComponents):
             self._draw_text("Failure Attribution: YOU", self.font_mono_small, COLOR_SEMANTIC_WARNING, tag.center, center=True)
 
     def _draw_kanban_response(self, scenario: Scenario, selected_index: int | None, panel: pygame.Rect, elapsed_s: float) -> None:
-        """Draw the participant's own entry on the board: blank and waiting until a response is submitted."""
         self._draw_card(panel, (60, 60, 60), bg_color=(24, 24, 24))
         top_bar = pygame.Rect(panel.left, panel.top, panel.width, 34)
         pygame.draw.rect(self.screen, (36, 36, 36), top_bar, border_radius=0)
@@ -93,7 +87,6 @@ class TeamKanbanSkin(UIComponents):
         if selected_index is not None:
             self._draw_text("SUBMITTED", self.font_small, COLOR_TEXT_PRIMARY, (label.right + 10, top_bar.centery), midleft=True)
         elif int(elapsed_s * 2.0) % 2 == 0:
-            # The empty entry's cursor blinks at 1 Hz
             pygame.draw.rect(self.screen, COLOR_TEXT_PRIMARY, (label.right + 10, top_bar.centery - 8, 9, 16), border_radius=0)
         self._draw_text("FINAL SUBMISSION", self.font_small, COLOR_TIMER_AMBER, (top_bar.right - 18, top_bar.centery), midright=True)
         self._draw_text("Choose your response to the team's assessment:", self.font_body, COLOR_TEXT_SECONDARY, (panel.left + 20, panel.top + 42))
