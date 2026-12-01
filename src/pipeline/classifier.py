@@ -1,3 +1,4 @@
+"""Train and evaluate WESAD Random Forest, SVM, and KNN classifiers using LOSO CV."""
 import json
 import os
 import pickle
@@ -35,7 +36,6 @@ FEATURE_COLS = [
         "scr_count", "scr_max_amp", "scr_energy",
         "scr_epeak", "scl_mean"]
 
-# RF starting config from Barik et al. paper
 RF_BASE_PARAMS = {
     "n_estimators":     75,
     "max_leaf_nodes":   9,
@@ -50,8 +50,6 @@ RF_GRID = {
     "min_samples_split": [5, 10],
 }
 
-
-# Metrics
 
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray,
                     labels: list[int] | None = None) -> dict[str, Any]:
@@ -83,11 +81,8 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray,
     }
 
 
-#  Grid search 
-
 def grid_search(X: np.ndarray, y: np.ndarray,
                 groups: np.ndarray | None = None) -> RandomForestClassifier:
-   
     cv = LeaveOneGroupOut() if groups is not None else StratifiedKFold(n_splits=5)
     cv_kwargs = {"groups": groups} if groups is not None else {}
 
@@ -101,11 +96,8 @@ def grid_search(X: np.ndarray, y: np.ndarray,
     return grid.best_estimator_
 
 
-# LOSO training
-
 def train_loso(subject_dfs: list[pd.DataFrame],
                run_grid_search: bool = True) -> dict[str, Any]:
-  
     df_all = pd.concat(subject_dfs, ignore_index=True)
     df_all = df_all[df_all["label"].isin([1, 2])].copy()
 
@@ -123,7 +115,6 @@ def train_loso(subject_dfs: list[pd.DataFrame],
     else:
         best_clf = RandomForestClassifier(**RF_BASE_PARAMS)
 
-    # LOSO evaluation
     logo     = LeaveOneGroupOut()
     fold_results = []
     y_pred_all   = np.zeros_like(y)
@@ -151,14 +142,12 @@ def train_loso(subject_dfs: list[pd.DataFrame],
               f"f1={metrics['f1_macro']:.3f}  "
               f"spec={metrics['specificity']:.3f}")
 
-    # Aggregate metrics
     agg = compute_metrics(y, y_pred_all)
     agg_f1s = [f["f1_macro"] for f in fold_results]
     print(f"\n  Aggregate | acc={agg['accuracy']:.3f}  "
           f"f1={agg['f1_macro']:.3f} (±{np.std(agg_f1s):.3f})  "
           f"spec={agg['specificity']:.3f}")
 
-    # Feature importance from best clf
     best_clf.fit(X, y)
     importance = dict(zip(FEATURE_COLS, best_clf.feature_importances_.tolist()))
 
@@ -176,11 +165,8 @@ def train_loso(subject_dfs: list[pd.DataFrame],
     }
 
 
-#  Single-subject fallback
-
 def train_single_subject(df_norm: pd.DataFrame,
                          run_grid_search: bool = True) -> dict[str, Any]:
-    
     sid = df_norm["sid"].iloc[0]
     df  = df_norm[df_norm["label"].isin([1, 2])].copy()
     X   = df[FEATURE_COLS].values
@@ -220,10 +206,7 @@ def train_single_subject(df_norm: pd.DataFrame,
     }
 
 
-# Model comparison (RF vs SVM vs KNN)
-
 def compare_models(df_norm: pd.DataFrame) -> pd.DataFrame:
-   
     df  = df_norm[df_norm["label"].isin([1, 2])].copy()
     X   = df[FEATURE_COLS].values
     y   = df["label"].values
@@ -254,8 +237,6 @@ def compare_models(df_norm: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# Plots
-
 def plot_results(results: dict[str, Any],
                  out_dir: str = "outputs/plots") -> None:
     import matplotlib
@@ -265,7 +246,6 @@ def plot_results(results: dict[str, Any],
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     sid_tag = f"S{results.get('sid', 'multi')}"
 
-    #Feature importance bar chart
     importance = results["importance"]
     features   = list(importance.keys())
     values     = list(importance.values())
@@ -286,7 +266,6 @@ def plot_results(results: dict[str, Any],
     plt.close()
     print(f"  Feature importance → {out_dir}/feature_importance_{sid_tag}.png")
 
-    #Confusion matrix
     cm = np.array(results.get("aggregate", results.get("metrics", {}))
                   .get("confusion_matrix", [[0, 0], [0, 0]]))
     _, ax = plt.subplots(figsize=(5, 4))
@@ -306,8 +285,6 @@ def plot_results(results: dict[str, Any],
     print(f"  Confusion matrix  → {out_dir}/confusion_matrix_{sid_tag}.png")
 
 
-#  Save / load model
-
 def save_model(clf: Any, path: str = "outputs/models/classifier.pkl") -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
@@ -320,8 +297,6 @@ def load_model(path: str = "outputs/models/classifier.pkl") -> Any:
         return pickle.load(f)
 
 
-# CLI
-
 if __name__ == "__main__":
     sid      = int(sys.argv[1]) if len(sys.argv) > 1 else 2
     data_dir = sys.argv[2] if len(sys.argv) > 2 else "data/WESAD"
@@ -331,22 +306,18 @@ if __name__ == "__main__":
     df_raw       = extract_window_features(preprocessed)
     df_norm, _   = normalize_subject(df_raw)
 
-    # Single-subject mode
     results = train_single_subject(df_norm, run_grid_search=True)
     plot_results(results)
 
-    # Model comparison 
     print("\nRunning model comparison...")
     comparison_df = compare_models(df_norm)
     Path("outputs/results").mkdir(parents=True, exist_ok=True)
     comparison_df.to_csv(f"outputs/results/model_comparison_S{sid}.csv", index=False)
     print(f"\n  Comparison saved → outputs/results/model_comparison_S{sid}.csv")
 
-    # Save best model
     save_model(results["best_clf"],
                f"outputs/models/rf_S{sid}.pkl")
 
-    # Save best params
     params_path = f"outputs/models/best_params_S{sid}.json"
     with open(params_path, "w") as f:
         params = {k: v for k, v in results["best_params"].items()

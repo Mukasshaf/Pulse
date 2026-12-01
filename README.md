@@ -1,93 +1,101 @@
-# Pulse: Gamified Stress Detection
+# PULSE: Wearable Biosensing & Gamified Stress Activation Mapping
 
-Engineering research prototype mapping autonomic stress activation across seven behavioral domains in young adults (15-25 years) using wearable PPG, GSR, and IMU sensors integrated with a custom gamified simulation interface.
-
----
-
-## Project Overview
-
-Design and validate a domain-based interactive simulation framework that maps autonomic physiological responses (HRV + EDA) to structured behavioral contexts without diagnosing or labeling individuals. The output is a domain-level activation radar chart per subject, driven by event-aligned physiological data captured during live gamified scenarios.
-
-### Core System Features
-* **Hardware-Software Integration:** A Python based gamification engine that synchronizes in-game behavioral events with live wearable biosensor streams to accurately map stress responses to specific cognitive scenarios.
-* **Signal Processing & Cleaning:** The pipeline processes raw biosignals using Butterworth filters and NeuroKit2 EDA decomposition, implementing a strict IMU-based motion gate to automatically reject physical artifacts.
-* **Machine Learning & Generalization:** Features a subject-independent Random Forest model validated against both benchmark and real world datasets, generalizing from 95.9% accuracy on the WESAD benchmark to an 86% accuracy (AUC 0.902) on live custom hardware testing.
+PULSE is a closed-loop physiological sensing and behavioral simulation platform built for participants aged 15–25 years. It synchronously samples fingertip photoplethysmography (PPG), galvanic skin response (GSR), and 3-axis hand motion (`MPU6050`) on an `ESP32-WROOM-32` at **66.67 Hz**, aligns telemetry on a shared host Unix millisecond clock (`unix_ts_ms`) with a keyboard-controlled 14-scenario **Pygame** simulation across **7 behavioral domains**, and generates quality-audited, within-subject autonomic activation reports without clinical diagnosis claims.
 
 ---
 
-## Pipeline Architecture
+## How It Works
 
-![Pulse Architecture Diagram](docs/specs/Pulse_Architecture_Diagram.png)
+![Architectural Diagram ](<docs/Architecture_Diagram.png>)
 
----
-
-## Documentation Directory
-
-For deep dives into the project's design, hardware setup, and research outcomes, please refer to the following documentation:
-
-**System & Technical Specs:**
-* [System Architecture](docs\specs\ARCHITECTURE.md) - High-level system design and data flow.
-* [Gamification Interface Spec](docs/specs/INTERFACE_SPEC.md) - Details on the 7 cognitive domains and the 14 simulated scenarios.
-* [Master System Reference](docs/specs/SYSTEM_REFERENCE.md) - Consolidated hardware definitions, constants, and project glossary.
-
+1. **Single Port Owner Acquisition:** `serial_reader.py` exclusively owns the USB serial port, rejects malformed frames, attaches host `unix_ts_ms`, forwards samples to Pygame over localhost UDP (`127.0.0.1:5087`) and logs stream continuity.
+2. **Time Locked Behavioral Simulation:** Pygame enforces a 180 s resting baseline, reading floors on scenario priming (`20 s`) and `40`–`45 s` commit and hold decision windows so quick key presses never break 60-second HRV window requirements.
+3. **Preprocessing & Quality Guardrails:** Raw signals pass through a `0.5`–`5.0 Hz` Butterworth bandpass filter, 5-beat median IBI cleaning, NeuroKit2 tonic/phasic EDA decomposition, and an `MPU6050` variance motion gate (`ACC_THRESHOLD_HW = 8800.0`). Live quality checks (`signal_quality.py`) flag dead, saturated, or flat channels and assign each session a formal verdict (`ACCEPTED`, `ACCEPTED WITH LIMITS`, or `REJECTED`).
+4. **Within Subject Profiling & Classification:** Features are z-scored against each participant's own resting baseline (falling back to raw units when fewer than 4 clean baseline windows survive) and evaluated with a Random Forest classifier under Leave-One-Subject-Out (LOSO) cross-validation.
 
 ---
 
-## Current Status: Live Pilot Study (Complete)
+## Key Validation Results
 
-- **End-to-End Orchestration:** The entire pipeline is now fully automated via a single CLI tool (`run_session.py`). It manages serial connection checks, background data capture, Pygame launch, timestamp alignment, feature extraction, and instantaneous radar chart generation.
-- **Pilot Expansion:** Conducted a Phase 3 live human pilot study (N=7 subjects). 
-- **Robustness Validated:** Implemented strict baseline normalization guards (`n ≥ 4` valid 30s windows required). The IMU motion-gating successfully caught and rejected excessive fidgeting artifacts during baseline rests, demonstrating real-world noise resilience.
+Evaluated strictly under **Leave-One-Subject-Out (LOSO)** cross-validation to prevent overlapping-window data leakage:
+
+| Evaluation Stage | Dataset / Cohort | Accuracy | Macro F1 | ROC AUC |
+|---|---|---|---|---|
+| **WESAD Benchmark (Phase 1)** | 15 subjects (`807` windows) | `95.91%` | `0.9503` | `0.986` |
+| **Hardware LOSO Calibration (M3 Gate)** | 4 subjects `HW01`–`HW04` (`42` windows) | `88.10%` | `0.8635 ± 0.2027` | `0.902` |
+
+
+* **Hardware Reliability (`M2`):** `66.67 Hz` fixed sampling with `0.01%` frame drop over 5-minute (`20,000`-sample) continuous bench captures.
+* **Margin Classifier Robustness:** Under cross-subject LOSO on WESAD, RBF-SVM collapsed to `0.083` stress sensitivity (`0.534` AUC), whereas Random Forest maintained generalized separation (`0.9004` sensitivity on full LOSO; `0.986` AUC).
+
+![Classifier ROC Comparison](outputs/plots/roc_combined.png)
+
+---
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [System Architecture](docs/architecture.md) | Hardware wiring & pinout, firmware schema, single-port UDP/CSV transport, data formats, CLI reference, and codebase layout |
+| [Behavioral Domains & Protocol](docs/behavioral-domains.md) | Session timing rules, sensory constraints, Domain 7 live IMU composure bar, and all 7 domains / 14 scenarios |
+| [Signal Processing, Guardrails & ML](docs/signal-processing-and-ml.md) | Filtering, IBI cleaning, EDA decomposition, motion gating, 9 features, normalization guards, live channel verdicts, and LOSO modeling |
+| [Validation & Empirical Results](docs/validation-and-results.md) | WESAD benchmark metrics, M2 bring-up checks, M3 hardware LOSO calibration, pilot/guardrail verification, and known limitations |
 
 ---
 
 ## Quickstart
 
 ### Prerequisites
-* Python 3.11+ (Python 3.13 recommended)
-* Package manager: [`uv`](https://docs.astral.sh/uv/)
+* **Python 3.12+** (Python 3.13 recommended) and [`uv`](https://docs.astral.sh/uv/)
+* **Hardware:** Espressif ESP32-WROOM-32 running `firmware/firmware.ino` with Analog Pulse Sensor (`GPIO35`), Grove GSR (`GPIO34` at `3.3 V`), and `MPU6050` (`GPIO21`/`GPIO22`, I2C `0x68`)
 
 ### Installation
 ```bash
-# Install all dependencies and setup the virtual environment
 uv sync
 ```
 
-### Running a Live Subject Session
-To launch a complete recording session (checks sensors, starts background recording, runs the game, and generates the final radar chart reports):
+> **Windows Note:** Where Windows Application Control restricts compiled scientific DLLs (`numpy`, `scipy`, `scikit-learn`), run serial acquisition and Pygame on Windows and execute signal preprocessing, reporting and `pytest` inside WSL2 against the same repository directory or run everything inside WSL.
+
+### Running Sessions & Offline Analysis
 ```bash
-uv run python run_session.py --subject S01
+# Run a full session (pre-session sensor check + recording + game + alignment + report)
+uv run python run_session.py --subject S01 --check
+
+# Rehearsal session with shortened 10 s baseline in windowed mode
+uv run python run_session.py --subject S01 --fast-baseline --no-fullscreen
+
+# Run standalone pre-session hardware gate
+uv run python scripts/hardware_checks/pre_session_check.py --subject S01
+
+# Run multi-subject group radar report across completed domain feature CSVs
+uv run python scripts/analysis/group_report.py
+
+# Run automated test suite and static checks
+uv run pytest -q
+uv run mypy src/
+uv run ruff check src/ tests/
 ```
-*(Use `--fast-baseline` for testing purposes to skip the 3-minute resting baseline).*
 
 ---
 
 ## Repository Structure
 
 ```text
-Pulse/
-├── assets/                 # Static media assets (audio/visuals)
-├── docs/                   # Centralized documentation
-│   ├── reports/            # Pilot results and comprehensive research reports
-│   ├── specs/              # Interface, architecture specs, and system references
-│   └── CHANGELOG.md        # Detailed progress and update tracker
-│
-├── firmware/               # Microcontroller C++ code
-│   └── firmware.ino        # ESP32 66.67 Hz sampling sketch (GSR, PPG, IMU)
-│
-├── scripts/                # Execution & Utility scripts
-│   ├── analysis/           # Radar plotting, feature extraction, ROC curves
-│   ├── hardware_checks/    # Hardware go/no-go verification scripts
-│   └── training/           # ML training and zero-shot evaluation scripts
-│
-├── src/                    # Core Application Code
-│   ├── game/               # Gamification Engine (Pygame state machine)
-│   ├── hardware/           # Serial acquisition and live logging
-│   ├── pipeline/           # ML, signal processing, filters, and feature extraction
-│   └── align_signals.py    # Merges hardware CSVs with game event logs
-│
-├── tests/                  # Pytest automated test suite
-├── .gitignore              # Ignores generated outputs/, data/, and .venv/
-├── pyproject.toml          # Project metadata and dependencies
-└── run_session.py          # Primary CLI Orchestrator
+├── docs/                          # Project documentation (architecture, domains, signal/ML, results)
+├── firmware/firmware.ino          # ESP32 66.67 Hz sampling sketch (PPG, GSR, MPU6050)
+├── src/
+│   ├── domains.py                 # Canonical definitions for the 7 behavioral domains
+│   ├── align_signals.py           # Post-session join on host unix_ts_ms
+│   ├── hardware/serial_reader.py  # Exclusive serial reader, CSV logger, and localhost UDP feed
+│   ├── game/                      # 60 FPS Pygame engine, 14 scenario skins, bridges, event logger
+│   └── pipeline/                  # Preprocessing, 9-feature extraction, quality guardrails, LOSO ML
+├── scripts/
+│   ├── analysis/                  # Per-subject reporting, group radar charts, ROC generation
+│   ├── hardware_checks/           # Pre-session sensor gate and hardware go/no-go validation
+│   └── training/                  # WESAD and hardware LOSO training and transfer checks
+├── validation/                    # M2 firmware and signal verification scripts & reports
+├── tests/                         # Pytest suite (game engine, signal pipeline, fault injection)
+├── outputs/                       # Tracked benchmark plots, models, and metric summaries
+├── pyproject.toml
+└── run_session.py                 # End-to-end session CLI orchestrator
 ```

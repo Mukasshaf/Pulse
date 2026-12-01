@@ -1,5 +1,4 @@
-
-
+"""Detect EDA/SCR outlier events above per-subject baseline mean plus k standard deviations."""
 import os
 import sys
 from pathlib import Path
@@ -12,7 +11,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from preprocess import preprocess_subject
 from wesad_loader import load_subject
 
-#  GSR threshold 
 
 def gsr_baseline_stats(preprocessed: dict[str, Any]) -> dict[str, float]:
     scr    = preprocessed["eda"]["scr"]
@@ -26,7 +24,6 @@ def gsr_baseline_stats(preprocessed: dict[str, Any]) -> dict[str, float]:
 
 
 def flag_gsr_events(preprocessed: dict[str, Any], k: float = 2.0) -> dict[str, Any]:
-  
     stats = gsr_baseline_stats(preprocessed)
     threshold = stats["mu"] + k * stats["sigma"]
 
@@ -37,8 +34,6 @@ def flag_gsr_events(preprocessed: dict[str, Any], k: float = 2.0) -> dict[str, A
     return {"threshold": threshold, "mu": stats["mu"], "sigma": stats["sigma"],
             "flags": flags, "flag_indices": flag_indices}
 
-
-#  HR threshold 
 
 def hr_baseline_mean(preprocessed: dict[str, Any]) -> float:
     ibi_ms  = preprocessed["peaks"]["ibi_ms"]
@@ -56,7 +51,6 @@ def hr_baseline_mean(preprocessed: dict[str, Any]) -> float:
 
 def flag_hr_events(preprocessed: dict[str, Any], pct: float = 0.10,
                    window_s: float = 10.0) -> dict[str, Any]:
-
     baseline_hr = hr_baseline_mean(preprocessed)
     threshold_hi = baseline_hr * (1 + pct)
     threshold_lo = baseline_hr * (1 - pct)
@@ -73,7 +67,7 @@ def flag_hr_events(preprocessed: dict[str, Any], pct: float = 0.10,
     window_hr    = []
     flags        = []
 
-    ibi_time = ibi_idx / fs_bvp   # seconds
+    ibi_time = ibi_idx / fs_bvp
 
     for i in range(max(n_windows, 0)):
         t0, t1 = i * step_s, i * step_s + window_s
@@ -101,8 +95,6 @@ def flag_hr_events(preprocessed: dict[str, Any], pct: float = 0.10,
     }
 
 
-# Onset latency validation 
-
 def find_condition_onset(preprocessed: dict[str, Any], signal: str = "eda",
                          condition: int = 2) -> float:
     labels = preprocessed["labels"][signal]
@@ -115,7 +107,6 @@ def find_condition_onset(preprocessed: dict[str, Any], signal: str = "eda",
 
 def measure_gsr_latency(preprocessed: dict[str, Any], k: float = 2.0,
                         search_window_s: float = 30.0) -> dict[str, Any]:
-   
     onset_s = find_condition_onset(preprocessed, signal="eda", condition=2)
     fs_eda  = preprocessed["fs"]["eda"]
 
@@ -135,7 +126,6 @@ def measure_gsr_latency(preprocessed: dict[str, Any], k: float = 2.0,
 
 def measure_hr_latency(preprocessed: dict[str, Any], pct: float = 0.10,
                        search_window_s: float = 30.0) -> dict[str, Any]:
-   
     onset_s = find_condition_onset(preprocessed, signal="bvp", condition=2)
     hr = flag_hr_events(preprocessed, pct=pct)
 
@@ -150,8 +140,6 @@ def measure_hr_latency(preprocessed: dict[str, Any], pct: float = 0.10,
     latency_s = times_in_range[flagged[0]] - onset_s
     return {"onset_s": onset_s, "latency_s": float(latency_s), "detected": True}
 
-
-#  Summary / CLI 
 
 def summary(preprocessed: dict[str, Any]) -> dict[str, Any]:
     sid = preprocessed["sid"]

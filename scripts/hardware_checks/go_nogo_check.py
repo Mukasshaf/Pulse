@@ -1,28 +1,10 @@
-"""
-go_nogo_check.py -- Phase 3, §3.3 Tasks 2 & 3.
-
-Reads zero-shot and HW-LOSO result JSONs, prints the transfer gap comparison,
-and applies the M3 go/no-go gate: HW-trained F1-macro ≥ 0.65.
-
-Usage:
-    python go_nogo_check.py \\
-        --zero-shot  outputs/results/zero_shot_result.json \\
-        --hw-loso    outputs/results/hw_loso_results.json \\
-        [--out       outputs/results/transfer_gap.md]
-
-Exit code:
-    0  -> PASS (F1 ≥ 0.65, Phase 4 may begin)
-    1  -> FAIL (F1 < 0.65, revisit electrode placement / sampling rate)
-
-The exit code is machine-readable so CI / a shell script can branch on it.
-"""
-
+"""Compare zero-shot and hardware LOSO results against the M3 F1 gate (0.65)."""
 import argparse
 import json
 import sys
 from pathlib import Path
 
-M3_F1_GATE = 0.65   # workplan §3.3 Task 3 — do not lower without revising the workplan
+M3_F1_GATE = 0.65
 
 
 def load_json(path: str) -> dict:
@@ -33,7 +15,6 @@ def load_json(path: str) -> dict:
 def run_check(zero_shot_path: str | None,
               hw_loso_path: str,
               out_path: str | None) -> int:
-
     hw = load_json(hw_loso_path)
     hw_f1   = hw["aggregate"]["f1_macro"]
     hw_f1sd = hw.get("f1_std", float("nan"))
@@ -45,7 +26,6 @@ def run_check(zero_shot_path: str | None,
     lines.append("# M3 Transfer Gap Report\n")
     lines.append(f"**M3 gate:** HW-trained F1-macro ≥ {M3_F1_GATE}\n")
 
-    # Zero-shot section
     if zero_shot_path:
         zs = load_json(zero_shot_path)
         zs_f1  = zs["f1_macro"]
@@ -67,7 +47,6 @@ def run_check(zero_shot_path: str | None,
         gap = float("nan")
         gap_str = "N/A (zero-shot not run)"
 
-    # HW-LOSO section
     lines.append("## HW-only LOSO\n")
     lines.append(f"| Metric | Value |\n|---|---|")
     lines.append(f"| Accuracy   | {hw_acc:.4f} |")
@@ -80,14 +59,12 @@ def run_check(zero_shot_path: str | None,
     print(f"\n  HW-LOSO:")
     print(f"    acc={hw_acc:.4f}  f1={hw_f1:.4f} (±{hw_f1sd:.4f})  spec={hw_spec:.4f}")
 
-    # Transfer gap
     lines.append("## Transfer Gap\n")
     lines.append(f"| | Zero-shot | HW-LOSO | Gap |\n|---|---|---|---|")
     zs_str = f"{zs_f1:.4f}" if zero_shot_path else "N/A"
     lines.append(f"| F1-macro | {zs_str} | {hw_f1:.4f} | {gap_str} |")
     lines.append("")
 
-    # M3 gate
     gate_pass = hw_f1 >= M3_F1_GATE
     verdict   = "✅ PASS — Phase 4 may begin." if gate_pass else (
         f"❌ FAIL — F1 {hw_f1:.4f} < gate {M3_F1_GATE}. "
@@ -100,7 +77,6 @@ def run_check(zero_shot_path: str | None,
     lines.append(f"**Result:** {verdict}")
     lines.append("")
 
-    # Per-fold breakdown
     lines.append("## Per-fold Breakdown\n")
     lines.append("| Subject | Windows | Acc | F1 | Spec |")
     lines.append("|---|---|---|---|---|")

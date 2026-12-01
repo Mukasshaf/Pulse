@@ -1,3 +1,4 @@
+"""Verify WESAD LOSO Random Forest F1-macro score against normalized subject CSVs."""
 import sys, glob
 from pathlib import Path
 import pandas as pd

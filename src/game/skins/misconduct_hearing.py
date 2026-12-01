@@ -20,14 +20,11 @@ PANEL_SEATS: tuple[tuple[int, str], ...] = ((320, "PROF. DR. VANCE (CHAIR)"), (6
 
 
 class MisconductHearingSkin(UIComponents):
-    """Renders the `misconduct_hearing` decision skin."""
-
     def _draw_skin_misconduct_hearing(
         self, scenario: Scenario, time_remaining_s: float, selected_index: int | None,
         effects: UIEffectState, mist_runner: MISTRunner | None, bart_runner: BARTRunner | None,
         reward_runner: RewardAccumulator | None, composure_fraction: float | None,
     ) -> bool:
-        """Render misconduct_hearing simulation skin for academic integrity inquiry."""
         jx, jy = effects.jitter_offset
         self._draw_hearing_room()
         self._draw_hearing_terminal(scenario, selected_index, (jx, jy))
@@ -35,7 +32,6 @@ class MisconductHearingSkin(UIComponents):
         return True
 
     def _draw_hearing_room(self) -> None:
-        """Draw the committee room: case line, three seated figures that never react, the table and nameplates."""
         left, right = self.MARGIN, self.width - self.MARGIN
         pygame.draw.circle(self.screen, COLOR_TIMER_RED, (left + 6, self.CONTENT_TOP + 10), 4)
         self._draw_text("REC", self.font_mono_small, COLOR_SEMANTIC_WARNING, (left + 18, self.CONTENT_TOP + 10), midleft=True)
@@ -51,7 +47,6 @@ class MisconductHearingSkin(UIComponents):
         pygame.draw.rect(self.screen, (36, 36, 36), table, border_radius=0)
         pygame.draw.line(self.screen, (86, 86, 86), (table.left, table.top), (table.right, table.top), 2)
         for seat_x, title in PANEL_SEATS:
-            # Case dossier with its tab, then the nameplate
             pygame.draw.rect(self.screen, (180, 180, 180), (seat_x - 150, table.top + 12, 26, 20), border_radius=0)
             pygame.draw.rect(self.screen, COLOR_PRIMARY_ACTIVE, (seat_x - 150, table.top + 12, 6, 20), border_radius=0)
             plate = pygame.Rect(seat_x - 110, table.top + 11, 220, 24)
@@ -62,7 +57,6 @@ class MisconductHearingSkin(UIComponents):
         self._draw_text("COMMITTEE PANEL IS OBSERVING — FORMAL RECORDING IN PROGRESS", self.font_small, (125, 125, 125), (self.width // 2, room.bottom + 16), center=True)
 
     def _draw_hearing_terminal(self, scenario: Scenario, selected_index: int | None, offset: tuple[int, int]) -> None:
-        """Draw the statement terminal with the three statements the participant can enter into the record."""
         term = pygame.Rect(self.MARGIN + offset[0], 306 + offset[1], self.width - 2 * self.MARGIN, 372)
         self._draw_card(term, COLOR_HAIRLINE, bg_color=(24, 24, 24))
         top_bar = pygame.Rect(term.left, term.top, term.width, 34)

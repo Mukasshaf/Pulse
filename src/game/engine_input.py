@@ -13,12 +13,8 @@ from src.game.scenarios import Scenario
 
 
 class EngineInputMixin(EngineBase):
-    """Routes input events to the handler for the current state and scenario type."""
-
     def _handle_input(self, event: pygame.event.Event) -> None:
-        """Route keyboard and window-focus events to current state handler."""
         if event.type in (pygame.WINDOWFOCUSLOST, pygame.WINDOWFOCUSGAINED):
-            # Timers and the drone freeze while the window is unfocused, so no artificial timeout can occur
             self._focus_paused = event.type == pygame.WINDOWFOCUSLOST
             if self.audio and self._focus_paused:
                 self.audio.pause()
@@ -43,7 +39,6 @@ class EngineInputMixin(EngineBase):
                 self._is_question_popup_active = False
 
     def _handle_priming_input(self, event: pygame.event.Event) -> None:
-        """Allow skipping remaining priming countdown with SPACE or ENTER once the priming floor has passed."""
         scenario = self._get_safe_scenario()
         if scenario and self._state_elapsed_ms < self._priming_floor_ms(scenario):
             return
@@ -51,12 +46,10 @@ class EngineInputMixin(EngineBase):
             self._transition_to(EngineState.DECISION)
 
     def _handle_id_input(self, event: pygame.event.Event) -> None:
-        """Process Subject ID text entry."""
         if event.key == pygame.K_RETURN:
             if re.match(SUBJECT_ID_PATTERN, self._id_input_text.strip()):
                 self.config.subject_id = self._id_input_text.strip()
                 self._id_error = None
-                # Keep session metadata in step with an ID edited on this screen
                 self.logger.subject_id = self.config.subject_id
                 self.logger.save_domain_order([d.id for d in self._domains], self.config.random_seed, self.config.session_start_unix_ts_ms)
                 self._transition_to(EngineState.BASELINE)
@@ -68,11 +61,9 @@ class EngineInputMixin(EngineBase):
             self._id_input_text += event.unicode.upper()
 
     def _handle_decision_input(self, event: pygame.event.Event) -> None:
-        """Route numeric choice keypresses."""
         key_map = {pygame.K_1: 1, pygame.K_KP1: 1, pygame.K_2: 2, pygame.K_KP2: 2, pygame.K_3: 3, pygame.K_KP3: 3, pygame.K_4: 4, pygame.K_KP4: 4}
         if event.key not in key_map:
             return
-        # A committed choice is final, and nothing is accepted while the briefing modal hides the options
         if self._pending_exit is not None or self._is_question_popup_active:
             return
         choice = key_map[event.key]
@@ -80,7 +71,6 @@ class EngineInputMixin(EngineBase):
         if not scenario or self._selected_option_index is not None:
             return
 
-        # Row timestamp is wall-clock (the sensor join key); intervals come from the monotonic clock
         now = self._now_ms()
         mono = self._mono_ms()
         rt_ms = mono - self._decision_presented_mono_ms
@@ -94,12 +84,10 @@ class EngineInputMixin(EngineBase):
             accepted = self._handle_reward_input(choice, scenario, now, rt_ms)
         else:
             accepted = self._handle_standard_input(choice, scenario, now, rt_ms)
-        # Per-item intervals restart only from an accepted response, never from an ignored keypress
         if accepted:
             self._last_response_mono_ms = mono
 
     def _handle_standard_input(self, key: int, scenario: Scenario, now: int, rt_ms: int) -> bool:
-        """Handle standard MCQ selection. Return True when the key committed a choice."""
         if key > len(scenario.options):
             return False
         opt_idx = key - 1
@@ -113,7 +101,6 @@ class EngineInputMixin(EngineBase):
         choice_json = json.dumps({"key": key, "text": opt.text})
         meta: dict[str, str | int | float | bool] = {"is_conforming": opt.is_conforming} if opt.is_conforming is not None else {}
         self.logger.log_event(GameEvent(now, EventType.OPTION_SELECTED, scenario.domain_id.value, scenario.id, choice_json, key, opt_idx, rt_ms, meta))
-        # DELAY_WAIT: choosing to wait (key 2) is the only branch that actually waits
         waits = scenario.has_post_wait or (
             scenario.scenario_type == ScenarioType.DELAY_WAIT and opt.key == 2 and scenario.post_wait_duration_s > 0
         )
@@ -121,7 +108,6 @@ class EngineInputMixin(EngineBase):
         return True
 
     def _handle_mist_input(self, key: int, scenario: Scenario, now: int, rt_ms: int, item_rt_ms: int) -> bool:
-        """Process MIST arithmetic answer input. Return True when an answer was scored."""
         if not self._mist_runner:
             return False
         problem = self._mist_runner.get_current_problem()
@@ -139,7 +125,6 @@ class EngineInputMixin(EngineBase):
         return True
 
     def _handle_bart_input(self, key: int, scenario: Scenario, now: int, rt_ms: int, item_rt_ms: int) -> bool:
-        """Process BART secure or pump actions. Return True when the key was acted on."""
         runner = self._bart_runner
         if not runner:
             return False
@@ -159,10 +144,9 @@ class EngineInputMixin(EngineBase):
             self._exit_decision(EngineState.FEEDBACK)
             return True
         if key != 2 or not runner.can_pump():
-            return False  # other keys, or a pump attempted inside the pacing cooldown
+            return False
         hazard = runner.next_burst_probability()
         val, burst = runner.pump()
-        # One row per pump reconstructs the pressure curve: hazard faced, value reached, decision latency
         pump_meta: dict[str, str | int | float | bool] = {
             "value": val,
             "item_rt_ms": item_rt_ms,
@@ -179,7 +163,6 @@ class EngineInputMixin(EngineBase):
         return True
 
     def _handle_reward_input(self, key: int, scenario: Scenario, now: int, rt_ms: int) -> bool:
-        """Process reward accumulator claim action. Return True when the reward was claimed."""
         if not self._reward_runner or key != 1:
             return False
         val = self._reward_runner.claim()

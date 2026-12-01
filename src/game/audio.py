@@ -14,10 +14,7 @@ from src.game.constants import (
 
 
 class AudioController:
-    """Manages playback and fading of the diegetic 60-80 Hz tension drone."""
-
     def __init__(self, drone_path: Path) -> None:
-        """Load tension drone sound from file path, validating asset existence."""
         self.drone_path: Path = drone_path
         self._sound: pygame.mixer.Sound | None = None
         self._channel: pygame.mixer.Channel | None = None
@@ -35,7 +32,6 @@ class AudioController:
             raise AudioLoadError(f"{self.drone_path} ({exc})") from exc
 
     def start_drone(self, fade_in_ms: int = DRONE_FADE_IN_MS) -> None:
-        """Begin looping playback with fade-in. Idempotent if already playing."""
         if self._is_playing or self._sound is None:
             return
 
@@ -47,7 +43,6 @@ class AudioController:
             self._is_playing = False
 
     def stop_drone(self, fade_out_ms: int = DRONE_FADE_OUT_MS) -> None:
-        """Fade out and stop tension drone. Idempotent if not playing."""
         if not self._is_playing:
             return
 
@@ -61,15 +56,12 @@ class AudioController:
             self._channel = None
 
     def pause(self) -> None:
-        """Suspend the drone in place (window focus lost). No effect if not playing."""
         if self._is_playing and self._channel is not None:
             self._channel.pause()
 
     def resume(self) -> None:
-        """Resume a drone suspended by pause(). No effect if not playing."""
         if self._is_playing and self._channel is not None:
             self._channel.unpause()
 
     def is_playing(self) -> bool:
-        """Return whether the tension drone is actively playing."""
         return self._is_playing

@@ -27,8 +27,6 @@ Colour = tuple[int, int, int]
 
 
 class RewardCrateSkin(UIComponents):
-    """Renders the `reward_crate` decision skin."""
-
     def _draw_skin_reward_crate(
         self,
         scenario: Scenario,
@@ -40,7 +38,6 @@ class RewardCrateSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render reward_crate simulation skin: digital reward chest, dynamic scaling/glow, instability gauge, and radial shatter."""
         if reward_runner is None:
             return False
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
@@ -54,7 +51,6 @@ class RewardCrateSkin(UIComponents):
         pygame.draw.line(self.screen, COLOR_HAIRLINE, (self.MARGIN, self.CONTENT_TOP + 24), (self.width - self.MARGIN, self.CONTENT_TOP + 24), 1)
         pygame.draw.line(self.screen, COLOR_HAIRLINE, (0, 478), (self.width, 478), 1)
 
-        # Accent glow runs along the semantic tokens: info cyan -> caution yellow -> Rosso Corsa at collapse risk
         if claimed:
             glow: Colour = COLOR_TIMER_GREEN
         elif instability < 0.8:
@@ -77,7 +73,6 @@ class RewardCrateSkin(UIComponents):
         return True
 
     def _draw_crate_gauge(self, instability: float, collapsed: bool, offset: tuple[int, int]) -> None:
-        """Draw the stability gauge on the left wall: it drains and cracks as the chest becomes unstable."""
         card = pygame.Rect(self.MARGIN + offset[0], 140 + offset[1], 130, 400)
         self._draw_card(card, border_color=COLOR_HAIRLINE, bg_color=COLOR_CARD_BG)
         self._draw_text("CORE STABILITY", self.font_small, COLOR_TEXT_SECONDARY, (card.centerx, card.top + 18), center=True)
@@ -105,7 +100,6 @@ class RewardCrateSkin(UIComponents):
         self._draw_text(label, self.font_small, colour, (card.centerx, track.bottom + 46), center=True)
 
     def _draw_crate_chest(self, center: tuple[int, int], scale: float, instability: float, glow: Colour, phase_s: float) -> None:
-        """Draw the intact chest from scaled rects: it grows with its value and cracks as it destabilises."""
         cx, cy = center
         cw, ch = int(CHEST_BASE[0] * scale), int(CHEST_BASE[1] * scale)
         chest = pygame.Rect(cx - cw // 2, cy - ch // 2, cw, ch)
@@ -141,7 +135,6 @@ class RewardCrateSkin(UIComponents):
         self._draw_crate_cracks(cx, seam_y, scale, instability, glow)
 
     def _draw_crate_cracks(self, cx: int, seam_y: int, scale: float, instability: float, glow: Colour) -> None:
-        """Draw the surface cracks that appear one after another as instability passes each threshold."""
         cracks: tuple[tuple[float, tuple[tuple[int, int], ...], bool], ...] = (
             (0.20, ((-28, -8), (-56, -34), (-88, -24), (-124, -52)), False),
             (0.45, ((32, 12), (62, 40), (90, 26), (128, 60)), False),
@@ -154,7 +147,6 @@ class RewardCrateSkin(UIComponents):
                 pygame.draw.lines(self.screen, COLOR_TIMER_RED if severe else glow, False, scaled, 3 if severe else 2)
 
     def _draw_crate_debris(self, center: tuple[int, int]) -> None:
-        """Draw the collapsed chest as broken halves, with the headline set clear of the wreck so it stays legible."""
         cx, cy = center
         pieces = (
             [(cx - 176, cy + 72), (cx - 22, cy + 72), (cx - 38, cy - 12), (cx - 154, cy - 34)],
@@ -170,7 +162,6 @@ class RewardCrateSkin(UIComponents):
         self._draw_text("ALL ACCUMULATED VALUE LOST", self.font_body, COLOR_SEMANTIC_WARNING, (cx, cy + 158), center=True)
 
     def _draw_crate_counter(self, cx: int, top: int, value: int, glow: Colour, claimed: bool, collapsed: bool) -> None:
-        """Draw the value readout above the chest."""
         card = pygame.Rect(cx - 170, top, 340, 76)
         colour = COLOR_TIMER_RED if collapsed else glow
         self._draw_card(card, border_color=colour, bg_color=COLOR_CARD_BG)
@@ -178,7 +169,6 @@ class RewardCrateSkin(UIComponents):
         self._draw_text("0" if collapsed else f"{value:,}", self.font_hero, colour, (cx, card.top + 48), center=True)
 
     def _update_crate_shatter(self, center: tuple[int, int], collapsed: bool) -> None:
-        """Fire the radial shatter once on collapse and clear it again for the next run."""
         if collapsed:
             if not self.shatter_effect.is_active and not self.shatter_effect.particles:
                 self.shatter_effect.trigger(center)
@@ -189,7 +179,6 @@ class RewardCrateSkin(UIComponents):
             self.shatter_effect.draw(self.screen)
 
     def _draw_crate_actions(self, scenario: Scenario, value: int, selected_index: int | None, collapsed: bool, offset: tuple[int, int]) -> None:
-        """Draw the claim key and the waiting status. Waiting is passive, so it carries no key prompt."""
         labels = [opt.text for opt in scenario.options] + ["CLAIM NOW", "KEEP WAITING"]
         top = 600 + offset[1]
         claim = pygame.Rect(self.width // 2 - 440 + offset[0], top, 430, 78)

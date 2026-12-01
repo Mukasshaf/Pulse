@@ -1,5 +1,4 @@
-
-
+"""End-to-end WESAD preprocessing, feature extraction, normalization, and LOSO training."""
 import argparse
 import os
 import sys
@@ -40,35 +39,6 @@ def run_subject(sid: int, data_dir: str) -> tuple[pd.DataFrame | None, pd.DataFr
 
 
 def main() -> None:
-    # parser = argparse.ArgumentParser()
-    # parser.add_argument("--sids", nargs="+", type=int,
-    #                     default=[2, 3, 4, 5, 6],
-    #                     help="Subject IDs to process")
-    # parser.add_argument("--data_dir", type=str, default="data/WESAD")
-    # parser.add_argument("--no_grid_search", action="store_true",
-    #                     help="Skip GridSearchCV (faster, uses base RF params)")
-    # args = parser.parse_args()
-
-    # print(f"\nGPAMS Pipeline — subjects: {args.sids}")
-
-    # #  Run per-subject pipeline 
-    # norm_dfs = []
-    # failed   = []
-
-    # for sid in args.sids:
-    #     try:
-    #         _, df_norm = run_subject(sid, args.data_dir)
-    #         if df_norm is not None:
-    #             norm_dfs.append(df_norm)
-    #     except Exception as e:
-    #         print(f"  ERROR S{sid}: {e}")
-    #         failed.append(sid)
-
-    # if failed:
-    #     print(f"\n  Failed subjects: {failed}")
-
-
-    #parallel processing
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor, as_completed
     parser = argparse.ArgumentParser()
@@ -92,20 +62,17 @@ def main() -> None:
                 _, df_norm = future.result()
                 if df_norm is not None:
                     norm_dfs.append(df_norm)
-            except Exception as e:  # noqa: BLE001 - one failed subject must not abort the batch
+            except Exception as e:  # noqa: BLE001
                 print(f"  ERROR S{sid}: {e}")
                 failed.append(sid)
 
     if failed:
         print(f"\n  Failed subjects: {failed}")
 
-
-
     if len(norm_dfs) < 2:
         print("\n  Need at least 2 subjects for LOSO. Exiting.")
         return
 
-    #  LOSO cross-validation 
     print(f"\n{'='*50}")
     print(f"  LOSO Cross-Validation ({len(norm_dfs)} subjects)")
     print(f"{'='*50}")
@@ -113,7 +80,6 @@ def main() -> None:
     run_gs = not args.no_grid_search
     results = train_loso(norm_dfs, run_grid_search=run_gs)
 
-    #  Print aggregate summary 
     agg = results["aggregate"]
     print(f"\n{'='*50}")
     print("  Final Results")
@@ -129,14 +95,12 @@ def main() -> None:
         bar = "█" * int(val * 40)
         print(f"    {feat:<16} {val:.4f}  {bar}")
 
-    #  Save outputs 
     Path("outputs/results").mkdir(parents=True, exist_ok=True)
     Path("outputs/models").mkdir(parents=True, exist_ok=True)
 
     plot_results(results, out_dir="outputs/plots")
     save_model(results["best_clf"], "outputs/models/rf_loso.pkl")
 
-    # Save fold-level results
     fold_df = pd.DataFrame([
         {k: v for k, v in f.items() if k != "confusion_matrix"}
         for f in results["fold_results"]
@@ -144,13 +108,11 @@ def main() -> None:
     fold_df.to_csv("outputs/results/loso_fold_results.csv", index=False)
     print("\n  Fold results → outputs/results/loso_fold_results.csv")
 
-    # Save best params
     params = {k: v for k, v in results["best_params"].items()
               if isinstance(v, (int, float, str, bool, type(None)))}
     with open("outputs/models/best_params_loso.json", "w") as f:
         json.dump(params, f, indent=2)
 
-    #  Model comparison on pooled data 
     print("\n  Running model comparison on pooled data...")
     df_all = pd.concat(norm_dfs, ignore_index=True)
     comparison_df = compare_models(df_all)

@@ -3,5 +3,4 @@ from __future__ import annotations
 
 
 def test_placeholder_features() -> None:
-    """Placeholder test for feature extraction."""
     assert True

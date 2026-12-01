@@ -34,8 +34,6 @@ SENSOR_RECORDING_NAME: str = "sensor_stream.csv"
 
 @dataclass(frozen=True)
 class BridgeOptions:
-    """Sensor-bridge selection parsed from the command line."""
-
     mode: str
     port: str | None
     source: Path | None
@@ -45,7 +43,6 @@ class BridgeOptions:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """Define the command line interface."""
     parser = argparse.ArgumentParser(
         description="Pulse Gamification Engine — 7-Domain Biosignal Stress Protocol",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -130,7 +127,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptions]:
-    """Parse command line arguments into the session configuration and the bridge selection."""
     parser = _build_parser()
     args = parser.parse_args(argv)
     if not re.match(SUBJECT_ID_PATTERN, args.subject):
@@ -138,7 +134,6 @@ def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptio
     if args.bridge == "replay" and args.bridge_source is None:
         parser.error("--bridge replay needs --bridge-source")
 
-    # Parse window size
     try:
         parts = args.window_size.lower().split("x")
         w = int(parts[0])
@@ -176,15 +171,12 @@ def parse_cli(argv: list[str] | None = None) -> tuple[SessionConfig, BridgeOptio
 
 
 def parse_args() -> SessionConfig:
-    """Parse command line arguments and generate initial SessionConfig."""
     return parse_cli()[0]
 
 
 def main() -> None:
-    """Initialize the sensor bridge and display, then run the engine with top-level error trapping."""
     config, bridge_options = parse_cli()
 
-    # The bridge is probed before the window opens so a multi-second port scan never shows a frozen screen
     try:
         setup = create_bridge(
             bridge_options.mode,

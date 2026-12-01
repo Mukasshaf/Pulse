@@ -19,7 +19,6 @@ from src.game.scenarios import Scenario
 from src.game.ui_components import UIComponents
 from src.game.ui_effects import UIEffectState
 
-# The tag carries the severity colour, the detail stays in white ink
 LOG_ENTRIES: tuple[tuple[str, str, tuple[int, int, int]], ...] = (
     ("[AUTH_DAEMON]", " USER: friend_account_id", COLOR_ACCENT_CYAN),
     ("[STATUS]", " LOCKED — OUTSTANDING SYSTEM GLITCH", COLOR_TIMER_AMBER),
@@ -27,14 +26,11 @@ LOG_ENTRIES: tuple[tuple[str, str, tuple[int, int, int]], ...] = (
     ("[DEADLINE_ALERT]", " ASSIGNMENT CLOSES IN: 00:42:15", COLOR_SEMANTIC_WARNING),
     ("[STORED_SESSION]", " ACTIVE TOKEN DETECTED FROM YOUR IP", COLOR_ACCENT_CYAN),
 )
-# Written to the log for the last 15 s of the window, whether or not a choice has been made
 IDLE_ENTRY: tuple[str, str, tuple[int, int, int]] = ("[SESSION]", " INACTIVITY DETECTED — DECISION REQUIRED", COLOR_SEMANTIC_WARNING)
 IDLE_NOTICE_S = 15.0
 
 
 class PortalLogSkin(UIComponents):
-    """Renders the `portal_log` decision skin."""
-
     def _draw_skin_portal_log(
         self,
         scenario: Scenario,
@@ -46,8 +42,6 @@ class PortalLogSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render portal_log simulation skin: split-screen IT security log and decision terminal."""
-        # The panels carry the engine jitter; no second jitter source is added (3 px / 2 Hz limits)
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
         oy = effects.vibration_offset[1] + effects.jitter_offset[1]
         total_w = self.width - 2 * self.MARGIN
@@ -61,7 +55,6 @@ class PortalLogSkin(UIComponents):
         return True
 
     def _draw_portal_terminal(self, panel: pygame.Rect, time_remaining_s: float) -> None:
-        """Draw the audit log: the lockout, the deadline, the stored session, and the policy clause."""
         pygame.draw.rect(self.screen, (20, 20, 20), panel, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_HAIRLINE, panel, width=1, border_radius=0)
         self._draw_window_chrome(panel, "root@campus-it-gateway: /var/log/audit.log", mono=True)
@@ -91,7 +84,6 @@ class PortalLogSkin(UIComponents):
         self._draw_wrapped_text(policy, self.font_small, (179, 179, 179), pygame.Rect(clause.left + 14, clause.top + 32, clause.width - 28, 44), spacing=2)
 
     def _draw_portal_decisions(self, panel: pygame.Rect, scenario: Scenario, selected_index: int | None) -> None:
-        """Draw the decision terminal: each option shows its action and its trade-off as logged, with no verdict."""
         pygame.draw.rect(self.screen, (24, 24, 24), panel, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_HAIRLINE, panel, width=1, border_radius=0)
         header = pygame.Rect(panel.left, panel.top, panel.width, 36)

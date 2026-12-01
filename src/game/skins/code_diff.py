@@ -37,12 +37,10 @@ SENIOR_CODE: tuple[str, ...] = (
     "        return execute_forward_pass(self.tensor_map, rate)",
     "        # Archived under CC-BY-NC 2022",
 )
-MATCHED_LINES = range(2, 5)  # lines 03-05 of both panes
+MATCHED_LINES = range(2, 5)
 
 
 class CodeDiffSkin(UIComponents):
-    """Renders the `code_diff` decision skin."""
-
     def _draw_skin_code_diff(
         self,
         scenario: Scenario,
@@ -54,7 +52,6 @@ class CodeDiffSkin(UIComponents):
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Render code_diff simulation skin: dual-pane repository diff viewer with highlighted overlapping segments."""
         ox = effects.vibration_offset[0] + effects.jitter_offset[0]
         oy = effects.vibration_offset[1] + effects.jitter_offset[1]
         content_w = self.width - 2 * self.MARGIN
@@ -67,7 +64,6 @@ class CodeDiffSkin(UIComponents):
         self._draw_diff_pane(left_pane, "YOUR GROUP'S SUBMISSION: src/core/engine.py", (214, 214, 214), GROUP_CODE)
         self._draw_diff_pane(right_pane, "UNCREDITED ARCHIVE: repo_2022_grad/core.py (graduated senior)", COLOR_TIMER_AMBER, SENIOR_CODE)
 
-        # Options: the action and its trade-off as logged; no option is colour-graded
         card_w = (content_w - 2 * 20) // 3
         for i, opt in enumerate(scenario.options):
             card = pygame.Rect(banner.left + i * (card_w + 20), left_pane.bottom + 14, card_w, 204)
@@ -83,9 +79,7 @@ class CodeDiffSkin(UIComponents):
         return True
 
     def _draw_diff_banner(self, banner: pygame.Rect, time_remaining_s: float) -> None:
-        """Draw the integrity-check banner and the submission deadline that keeps counting down."""
         self._draw_card(banner, border_color=COLOR_TIMER_AMBER, bg_color=COLOR_BG)
-        # The caution yellow dims toward the canvas and back at about 0.5 Hz
         warn = self._mix(COLOR_TIMER_AMBER, COLOR_BG, 0.22 * (1.0 - (math.sin(time_remaining_s * 3.0) + 1.0) / 2.0))
         pygame.draw.polygon(self.screen, warn, [(banner.left + 24, banner.centery - 10), (banner.left + 14, banner.centery + 8), (banner.left + 34, banner.centery + 8)])
         self._draw_text("!", self.font_small, (20, 20, 20), (banner.left + 24, banner.centery + 1), center=True)
@@ -94,7 +88,6 @@ class CodeDiffSkin(UIComponents):
         self._draw_text(f"SUBMISSION DEADLINE IN 2d 06:14:{seconds:02d}", self.font_mono_small, COLOR_SEMANTIC_WARNING, (banner.right - 20, banner.centery), midright=True)
 
     def _draw_diff_pane(self, pane: pygame.Rect, title: str, title_colour: tuple[int, int, int], code: tuple[str, ...]) -> None:
-        """Draw one code pane; the matched lines sit on a translucent caution-yellow band with a solid left rule."""
         pygame.draw.rect(self.screen, (24, 24, 24), pane, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_HAIRLINE, pane, width=1, border_radius=0)
         header = pygame.Rect(pane.left, pane.top, pane.width, 32)

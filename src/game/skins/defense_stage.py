@@ -21,19 +21,15 @@ CHALLENGE = "Can you substantiate your methodology, or does your data collapse u
 
 
 class DefenseStageSkin(UIComponents):
-    """Renders the `defense_stage` decision skin."""
-
     def _draw_skin_defense_stage(
         self, scenario: Scenario, time_remaining_s: float, selected_index: int | None,
         effects: UIEffectState, mist_runner: MISTRunner | None, bart_runner: BARTRunner | None,
         reward_runner: RewardAccumulator | None, composure_fraction: float | None,
     ) -> bool:
-        """Render defense_stage simulation skin for live project defense in front of an expert panel."""
         jx, jy = effects.jitter_offset
         final_third = max(0.0, time_remaining_s / float(scenario.decision_duration_s)) <= scenario.drone_trigger_fraction
         left, width = self.MARGIN + jx, self.width - 2 * self.MARGIN
 
-        # The challenge is projected on the wall above the panel; its frame turns Rosso for the final third
         projection = pygame.Rect(left, self.CONTENT_TOP + jy, width, 66)
         pygame.draw.rect(self.screen, (32, 32, 32), projection, border_radius=0)
         for line_y in range(projection.top + 12, projection.bottom - 8, 14):
@@ -63,7 +59,6 @@ class DefenseStageSkin(UIComponents):
         return True
 
     def _draw_defense_panel(self, room: pygame.Rect) -> None:
-        """Draw three evaluators behind their bench. They are featureless and never move: nothing can be read from them."""
         pygame.draw.rect(self.screen, (28, 28, 28), room, border_radius=0)
         pygame.draw.rect(self.screen, COLOR_HAIRLINE, room, width=1, border_radius=0)
         bench = pygame.Rect(room.left + 1, room.bottom - 42, room.width - 2, 41)

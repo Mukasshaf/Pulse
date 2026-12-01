@@ -29,8 +29,6 @@ from src.game.sensor_bridge import (
 
 
 class _FakePort:
-    """Serial port double that serves prepared lines, then times out (empty reads)."""
-
     def __init__(self, lines: Iterable[bytes]) -> None:
         self.lines: list[bytes] = list(lines)
         self.closed: bool = False
@@ -43,8 +41,6 @@ class _FakePort:
 
 
 class _FakeClock:
-    """Manually advanced millisecond clock."""
-
     def __init__(self, start_ms: int = 1_700_000_000_000) -> None:
         self.now_ms: int = start_ms
 
@@ -53,8 +49,6 @@ class _FakeClock:
 
 
 class _FakeComport:
-    """Stand-in for a pyserial ListPortInfo entry."""
-
     def __init__(self, device: str, vid: int | None, description: str = "") -> None:
         self.device: str = device
         self.vid: int | None = vid
@@ -66,7 +60,6 @@ def _firmware_line(idx: int, acc: tuple[int, int, int] = (100, -200, 16000)) -> 
 
 
 def test_stub_bridge_protocol_compliance() -> None:
-    """Verify StubBridge conforms to BridgeInterface protocol."""
     stub = StubBridge()
     assert isinstance(stub, BridgeInterface)
     assert stub.get_latest_sample() is None
@@ -75,7 +68,6 @@ def test_stub_bridge_protocol_compliance() -> None:
 
 
 def test_sensor_sample_fields() -> None:
-    """Verify SensorSample field types and construction."""
     sample = SensorSample(
         unix_ts_ms=1724688000000,
         bvp=512.4,
@@ -93,7 +85,6 @@ def test_sensor_sample_fields() -> None:
 
 
 def test_parse_firmware_recorded_and_json_rows() -> None:
-    """Verify the three accepted stream formats map onto the same row."""
     firmware = parse_sensor_line("12,180,2010,1500,100,-200,16000\r\n", arrival_unix_ms=5000)
     assert firmware is not None
     assert (firmware.sample_idx, firmware.timestamp_ms, firmware.unix_ts_ms) == (12, 180, 5000)
@@ -103,19 +94,16 @@ def test_parse_firmware_recorded_and_json_rows() -> None:
     assert isinstance(sample.gsr, int) and sample.gsr == 1500
     assert (sample.acc_x, sample.acc_y, sample.acc_z) == (100.0, -200.0, 16000.0)
 
-    # serial_reader.py output carries its own host timestamp, which wins over the arrival time
     recorded = parse_sensor_line("12,180,1724688000123,2010,1500,100,-200,16000", arrival_unix_ms=5000)
     assert recorded is not None
     assert recorded.unix_ts_ms == 1724688000123
 
-    # JSON with short aliases; an extra firmware-side heart-rate key is ignored
     as_json = parse_sensor_line('{"n": 12, "t": 180, "ppg": 2010, "gsr": 1500, "ax": 100, "ay": -200, "az": 16000, "hr": 72}', 5000)
     assert as_json is not None
     assert as_json == firmware
 
 
 def test_parse_rejects_malformed_rows() -> None:
-    """Verify headers, comments, short rows, text and non-finite values are all rejected."""
     rejected = [
         "",
         "# firmware booting",
@@ -135,7 +123,6 @@ def test_parse_rejects_malformed_rows() -> None:
 
 
 def test_serial_bridge_reports_latest_sample_and_variance() -> None:
-    """Verify the rolling variance equals the population variance of acceleration magnitude."""
     clock = _FakeClock()
     accs = [(100 + 7 * i, -200 + 3 * i, 16000 - 11 * i) for i in range(40)]
     port = _FakePort([b"ets boot garbage\n"] + [_firmware_line(i, acc) for i, acc in enumerate(accs)])
@@ -148,8 +135,8 @@ def test_serial_bridge_reports_latest_sample_and_variance() -> None:
         assert bridge.read_once() is True
         clock.now_ms += 15
         if index == BRIDGE_MIN_WINDOW_SAMPLES - 5:
-            assert bridge.get_mpu_variance() is None  # too few samples for a stable variance
-    assert bridge.read_once() is False  # port idle
+            assert bridge.get_mpu_variance() is None
+    assert bridge.read_once() is False
     assert bridge.rows_rejected == 1
     assert bridge.rows_ingested == 40
     assert bridge.gap_events == 0
@@ -164,18 +151,16 @@ def test_serial_bridge_reports_latest_sample_and_variance() -> None:
     latest = bridge.get_latest_sample()
     assert latest is not None
     assert latest.acc_x == float(accs[-1][0])
-    assert bridge.get_latest_sample() is None  # already consumed
+    assert bridge.get_latest_sample() is None
 
-    # Telemetry that stops arriving is reported as absent, not frozen at its last value
     clock.now_ms += BRIDGE_STALE_AFTER_MS + 1
     assert bridge.get_mpu_variance() is None
     bridge.close()
     assert port.closed is True
-    bridge.close()  # idempotent
+    bridge.close()
 
 
 def test_serial_bridge_counts_gaps_and_records_serial_reader_schema(tmp_path: Path) -> None:
-    """Verify a dropped sample is counted and the recording matches serial_reader.py's CSV."""
     clock = _FakeClock()
     record_path = tmp_path / "S01_1" / "sensor_stream.csv"
     port = _FakePort([_firmware_line(0), _firmware_line(1), _firmware_line(5), b"bad,row\n"])
@@ -195,7 +180,6 @@ def test_serial_bridge_counts_gaps_and_records_serial_reader_schema(tmp_path: Pa
 
 
 def test_serial_bridge_background_thread_and_port_failure() -> None:
-    """Verify the reader thread ingests rows, and a failing port stops it without raising."""
     port = _FakePort([_firmware_line(i) for i in range(30)])
     bridge = SerialBridge(port)
     bridge.start()
@@ -218,7 +202,6 @@ def test_serial_bridge_background_thread_and_port_failure() -> None:
 
 
 def test_port_scan_keeps_only_known_usb_serial_bridges() -> None:
-    """Verify auto-detection never selects Bluetooth or unknown-vendor ports."""
     ports = [
         _FakeComport("COM1", None, "Communications Port"),
         _FakeComport("COM5", 0x1234, "Unknown gadget"),
@@ -232,7 +215,6 @@ def test_port_scan_keeps_only_known_usb_serial_bridges() -> None:
 
 
 def test_probe_negotiates_baud_and_skips_busy_or_foreign_ports() -> None:
-    """Verify probing accepts the first baud rate that yields valid rows and rejects everything else."""
     ticks = iter(range(10_000))
 
     def monotonic() -> float:
@@ -257,11 +239,10 @@ def test_probe_negotiates_baud_and_skips_busy_or_foreign_ports() -> None:
     port, baud = result
     assert baud == 115200
     assert opened == [("COM_ESP", 57600), ("COM_ESP", 115200)]
-    assert isinstance(port, _FakePort) and port.closed is False  # handed over open
+    assert isinstance(port, _FakePort) and port.closed is False
 
 
 def test_create_bridge_modes_and_fallback(tmp_path: Path) -> None:
-    """Verify auto falls back to the stub, serial insists on hardware, and a found port goes live."""
     setup = create_bridge("stub")
     assert isinstance(setup.bridge, StubBridge) and setup.mode == "stub"
 
@@ -299,7 +280,6 @@ def test_create_bridge_modes_and_fallback(tmp_path: Path) -> None:
 
 
 def test_replay_bridge_paces_a_recording(tmp_path: Path) -> None:
-    """Verify a recording is replayed on its own timeline rather than all at once."""
     source = tmp_path / "recorded_20261002_101500.csv"
     lines = [",".join(RECORD_FIELDNAMES)]
     lines += [f"{i},{i * 15},{1_724_688_000_000 + i * 15},2010,1500,{100 + i},-200,16000" for i in range(100)]
@@ -308,7 +288,7 @@ def test_replay_bridge_paces_a_recording(tmp_path: Path) -> None:
     clock = _FakeClock()
     bridge = ReplayBridge(source, clock_ms=clock)
     assert isinstance(bridge, BridgeInterface)
-    assert bridge.advance() == 1  # only the first row is due at t=0
+    assert bridge.advance() == 1
     clock.now_ms += 150
     assert bridge.advance() == 10
     clock.now_ms += 10_000
@@ -323,16 +303,15 @@ def test_replay_bridge_paces_a_recording(tmp_path: Path) -> None:
 
 
 def test_replay_bridge_follows_a_file_being_written(tmp_path: Path) -> None:
-    """Verify follow mode ignores history and ingests only complete rows appended afterwards."""
     source = tmp_path / "recorded_live.csv"
     source.write_text(",".join(RECORD_FIELDNAMES) + "\n0,0,1724688000000,2010,1500,1,2,3\n", encoding="utf-8")
     clock = _FakeClock()
     bridge = ReplayBridge(source, follow=True, clock_ms=clock)
-    assert bridge.poll_follow() == 0  # rows written before the game started are not live
+    assert bridge.poll_follow() == 0
 
     with open(source, "a", encoding="utf-8") as writer:
         writer.write("1,15,1724688000015,2010,1500,100,-200,16000\n")
-        writer.write("2,30,1724688000030,2010,1500,1")  # serial_reader is mid-row
+        writer.write("2,30,1724688000030,2010,1500,1")
         writer.flush()
         assert bridge.poll_follow() == 1
         writer.write("01,-200,16000\n")
@@ -340,5 +319,5 @@ def test_replay_bridge_follows_a_file_being_written(tmp_path: Path) -> None:
         assert bridge.poll_follow() == 1
     latest = bridge.get_latest_sample()
     assert latest is not None and latest.acc_x == 101.0
-    assert bridge.advance() == 0  # paced replay is inactive in follow mode
+    assert bridge.advance() == 0
     bridge.close()

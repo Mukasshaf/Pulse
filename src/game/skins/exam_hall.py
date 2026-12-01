@@ -23,19 +23,16 @@ from src.game.ui_effects import UIEffectState
 
 WALL_TOP = 90
 WALL_BOTTOM = 220
-PEER_DESKS: tuple[tuple[int, float], ...] = ((210, 0.13), (520, 0.15), (830, 0.17))  # (x, lead over the participant)
+PEER_DESKS: tuple[tuple[int, float], ...] = ((210, 0.13), (520, 0.15), (830, 0.17))
 INK = (31, 31, 31)
 
 
 class ExamHallSkin(UIComponents):
-    """Renders the `exam_hall` decision skin."""
-
     def _draw_skin_exam_hall(
         self, scenario: Scenario, time_remaining_s: float, selected_index: int | None,
         effects: UIEffectState, mist_runner: MISTRunner | None, bart_runner: BARTRunner | None,
         reward_runner: RewardAccumulator | None, composure_fraction: float | None,
     ) -> bool:
-        """Render exam_hall simulation skin: student desk perspective, paper, peer desks, pacing invigilator."""
         if mist_runner is None:
             return False
         problem = mist_runner.get_current_problem()
@@ -46,18 +43,15 @@ class ExamHallSkin(UIComponents):
         return True
 
     def _draw_exam_wall(self, scenario: Scenario, time_remaining_s: float, effects: UIEffectState, runner: MISTRunner) -> None:
-        """Draw the back of the hall: the pacing invigilator, three peer desks that stay ahead, and the wall clock."""
         pygame.draw.rect(self.screen, (28, 28, 28), (0, WALL_TOP, self.width, WALL_BOTTOM - WALL_TOP))
         for pillar_x in (365, 675, 985):
             pygame.draw.line(self.screen, (36, 36, 36), (pillar_x, WALL_TOP), (pillar_x, WALL_BOTTOM), 1)
 
-        # The invigilator walks the back row for the final 20 s, behind the desks (about 0.12 Hz)
         if time_remaining_s <= 20.0:
             invig_x = int(520 + math.sin((20.0 - time_remaining_s) * 0.75) * 380)
             self._draw_silhouette(invig_x, WALL_BOTTOM, 104, shade=70, collar=True)
             pygame.draw.rect(self.screen, (200, 200, 200), (invig_x + 24, WALL_BOTTOM - 48, 14, 20), border_radius=0)
 
-        # Peer desks: each completion bar stays a fixed step ahead of the participant
         user_frac = runner.get_progress_fraction()
         for k, (desk_x, lead) in enumerate(PEER_DESKS):
             desk_y = WALL_BOTTOM - 16
@@ -73,12 +67,10 @@ class ExamHallSkin(UIComponents):
         pygame.draw.line(self.screen, (52, 52, 52), (0, WALL_BOTTOM), (self.width, WALL_BOTTOM), 2)
 
     def _draw_exam_clock(self, scenario: Scenario, time_remaining_s: float, effects: UIEffectState) -> None:
-        """Draw the wall clock, its pendulum, and the digital readout beside it."""
         duration = max(1.0, float(scenario.decision_duration_s))
         frac = max(0.0, min(1.0, time_remaining_s / duration))
         cx, cy, radius = self.width - 100, WALL_TOP + 52, 32
 
-        # Pendulum: 0.5 Hz, rising to the capped rate in the final third; phase is continuous across the change
         elapsed = duration - max(0.0, time_remaining_s)
         steady_s = duration * (2.0 / 3.0)
         cycles = 0.5 * min(elapsed, steady_s) + PENDULUM_SWING_MAX_HZ * max(0.0, elapsed - steady_s)
@@ -101,7 +93,6 @@ class ExamHallSkin(UIComponents):
     def _draw_exam_paper(
         self, scenario: Scenario, problem: MathProblem, runner: MISTRunner, effects: UIEffectState, selected_index: int | None,
     ) -> None:
-        """Draw the participant's desk and exam script: header, the current item with its countdown, and four answers."""
         jx, jy = effects.jitter_offset
         pygame.draw.rect(self.screen, (31, 31, 31), (0, WALL_BOTTOM, self.width, self.height - WALL_BOTTOM))
 
@@ -122,7 +113,6 @@ class ExamHallSkin(UIComponents):
         self._draw_text("EVALUATE RAPIDLY:", self.font_small, (90, 90, 90), (q_rect.left + 15, q_rect.top + 10))
         self._draw_text(problem.question_text, self.font_hero, INK, (q_rect.centerx, q_rect.centery + 8), center=True)
 
-        # Per-item countdown: the adaptive limit drains along the question box, Rosso only near expiry
         item_frac = runner.get_item_time_fraction()
         item_col = COLOR_PRIMARY_ROSSO if item_frac <= MIST_ITEM_BAR_RED_FRACTION else COLOR_BG
         item_track = pygame.Rect(q_rect.left + 1, q_rect.bottom - 7, q_rect.width - 2, 6)
@@ -135,14 +125,12 @@ class ExamHallSkin(UIComponents):
         self._draw_text("PRESS 1, 2, 3 OR 4 TO ANSWER", self.font_small, (125, 125, 125), (paper.centerx, paper.bottom - 24), center=True)
 
     def _draw_exam_wrong_mark(self, paper: pygame.Rect, q_rect: pygame.Rect) -> None:
-        """Mark a wrong or timed-out item in the margin and stamp it, without covering the item now on the page."""
         cx, cy, arm = paper.left + 28, q_rect.centery, 15
         pygame.draw.line(self.screen, COLOR_PRIMARY_ROSSO, (cx - arm, cy - arm), (cx + arm, cy + arm), 5)
         pygame.draw.line(self.screen, COLOR_PRIMARY_ROSSO, (cx - arm, cy + arm), (cx + arm, cy - arm), 5)
         self._draw_tag("INCORRECT", (q_rect.right - 12, q_rect.top + 20), anchor="midright", ink=COLOR_PRIMARY_ROSSO, border=COLOR_PRIMARY_ROSSO, font=self.font_small)
 
     def _draw_exam_answers(self, problem: MathProblem, q_rect: pygame.Rect, selected_index: int | None) -> None:
-        """Draw the four answer boxes in a two-by-two grid with paper-white key squares."""
         box_w = (q_rect.width - 20) // 2
         box_h = 84
         for i, answer in enumerate(problem.options):
@@ -151,7 +139,6 @@ class ExamHallSkin(UIComponents):
             pygame.draw.rect(self.screen, (228, 228, 228) if is_sel else (246, 246, 246), box, border_radius=0)
             pygame.draw.rect(self.screen, COLOR_BG if is_sel else (189, 189, 189), box, width=2 if is_sel else 1, border_radius=0)
 
-            # Key square: paper-white with dark ink, inverted once chosen
             key_rect = pygame.Rect(box.left + 18, box.centery - 20, 40, 40)
             key_bg, key_ink = (COLOR_BG, COLOR_TEXT_PRIMARY) if is_sel else (COLOR_TEXT_PRIMARY, COLOR_BG)
             pygame.draw.rect(self.screen, key_bg, key_rect, border_radius=0)

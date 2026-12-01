@@ -51,8 +51,6 @@ class UIDomainSkins(
     DefenseStageSkin,
     ClassroomCritiqueSkin,
 ):
-    """Composes the 14 simulation skins and dispatches the decision screen to the right one."""
-
     def draw_decision(
         self,
         scenario: Scenario,
@@ -64,16 +62,13 @@ class UIDomainSkins(
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> None:
-        """Render active decision screen with options, timer bar, and domain widgets."""
         self.screen.fill(COLOR_BG)
         jx, jy = effects.jitter_offset
 
-        # Header: scenario title on the left, the re-read control on the right edge of the content grid
         self._draw_text(scenario.title, self.font_title, COLOR_TEXT_PRIMARY, (self.MARGIN + jx, 30 + jy))
         hint = self._draw_text("HOLD TO RE-READ THE BRIEFING", self.font_mono_small, COLOR_TEXT_SECONDARY, (self.width - self.MARGIN + jx, 48 + jy), midright=True)
         self._draw_tag("TAB", (hint.left - 10, 48 + jy), anchor="midright", ink=COLOR_TEXT_PRIMARY, fill=COLOR_BG, border=COLOR_TEXT_SECONDARY)
 
-        # Timer bar (sharp automotive precision)
         frac = max(0.0, time_remaining_s / float(scenario.decision_duration_s))
         track = pygame.Rect(self.MARGIN, 75, self.width - 2 * self.MARGIN, 10)
         pygame.draw.rect(self.screen, (36, 36, 36), track, border_radius=0)
@@ -106,7 +101,6 @@ class UIDomainSkins(
                     self.draw_composure_bar(composure_fraction, (50, self.height - 50))
 
     def _draw_standard_decision(self, scenario: Scenario, selected_index: int | None, effects: UIEffectState) -> None:
-        """Render standard MCQ options with jitter and selection highlighting."""
         jx, jy = effects.jitter_offset
         opts = scenario.options
         n = len(opts)
@@ -127,7 +121,6 @@ class UIDomainSkins(
             self._draw_option_card(rect, opt.key, opt.text, i, selected_index)
 
     def _draw_mist_decision(self, runner: MISTRunner, effects: UIEffectState, selected_index: int | None) -> None:
-        """Render MIST arithmetic layout with peer progress bar."""
         self.draw_peer_average_bar(runner.get_progress_fraction(), runner.get_peer_progress_fraction())
         prob = runner.get_current_problem()
         if not prob:
@@ -137,7 +130,6 @@ class UIDomainSkins(
         self._draw_card(q_rect, COLOR_HAIRLINE_SUBTLE)
         self._draw_text(prob.question_text, self.font_hero, COLOR_TEXT_PRIMARY, q_rect.center, center=True)
 
-        # Per-item countdown (adaptive MIST limit); Rosso only once the item is about to expire
         item_frac = runner.get_item_time_fraction()
         item_col = COLOR_PRIMARY_ROSSO if item_frac <= MIST_ITEM_BAR_RED_FRACTION else COLOR_TEXT_SECONDARY
         pygame.draw.rect(self.screen, item_col, (q_rect.left, q_rect.bottom - 5, int(q_rect.width * item_frac), 5), border_radius=0)
@@ -158,7 +150,6 @@ class UIDomainSkins(
             self._draw_text(str(ans), self.font_hero, COLOR_TEXT_PRIMARY, (badge.right + 45, btn_rect.centery), center=True)
 
     def _draw_bart_decision(self, scenario: Scenario, runner: BARTRunner, selected_index: int | None) -> None:
-        """Render BART escalating pump layout."""
         self.draw_instability_gauge(runner.get_instability_fraction(), (self.width // 2, 170))
         val_rect = pygame.Rect(self.width // 2 - 200, 220, 400, 60)
         self._draw_card(val_rect)
@@ -170,7 +161,6 @@ class UIDomainSkins(
             is_sel = selected_index == i
             self._draw_card(rect, COLOR_TEXT_PRIMARY if is_sel else None)
             badge = pygame.Rect(rect.left + 15, rect.centery - 16, 32, 32)
-            # The pump key is shown disabled while the previous pump is still inside its pacing cooldown
             self._draw_key_badge(badge, str(opt.key), selected=is_sel, enabled=(opt.key != 2 or runner.can_pump()))
             self._draw_text(opt.text, self.font_title, COLOR_TEXT_PRIMARY, (rect.centerx + 15, rect.centery), center=True)
 
@@ -181,7 +171,6 @@ class UIDomainSkins(
         effects: UIEffectState,
         selected_index: int | None,
     ) -> None:
-        """Render reward accumulator with screen vibration."""
         vx, vy = effects.vibration_offset
         self.draw_instability_gauge(runner.get_instability_fraction(), (self.width // 2, 160))
 
@@ -209,7 +198,6 @@ class UIDomainSkins(
         reward_runner: RewardAccumulator | None,
         composure_fraction: float | None,
     ) -> bool:
-        """Dispatch rendering to a domain simulation skin. Return True if handled, False otherwise."""
         if not scenario.skin:
             return False
         skin_method = getattr(self, f"_draw_skin_{scenario.skin}", None)

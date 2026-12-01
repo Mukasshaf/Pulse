@@ -28,13 +28,10 @@ from src.game.ui_effects import ScreenVibration, TextJitter
 
 
 def _state(engine: GameEngine) -> EngineState:
-    """Read the state through a call: mypy would otherwise narrow the attribute across a transition."""
     return engine._current_state
 
 
 class _FakeBridge:
-    """Bridge returning a caller-controlled MPU variance."""
-
     def __init__(self, value: float | None) -> None:
         self.value: float | None = value
         self.closed: bool = False
@@ -96,7 +93,6 @@ def _zero_crossing_hz(values: list[int], seconds: float) -> float:
 
 
 def test_decision_floor_holds_reflex_choice(tmp_path: Path) -> None:
-    """Verify a reflex keypress is logged at once but DECISION is held until its timer expires (spec C1)."""
     engine = _engine(tmp_path, DomainID.RULE_AMBIGUITY, hold=True)
     _to_decision(engine)
     scenario = engine._get_safe_scenario()
@@ -105,7 +101,6 @@ def test_decision_floor_holds_reflex_choice(tmp_path: Path) -> None:
     assert _state(engine) == EngineState.DECISION
     assert engine._selected_option_index == 1
 
-    # A second keypress cannot change the committed choice
     engine._handle_input(_key(pygame.K_1))
     assert engine._selected_option_index == 1
 
@@ -122,7 +117,6 @@ def test_decision_floor_holds_reflex_choice(tmp_path: Path) -> None:
 
 
 def test_floor_applies_to_every_scenario(tmp_path: Path) -> None:
-    """Verify no scenario can leave DECISION before its timer expires, whatever is pressed."""
     for domain in DomainID:
         for idx in (0, 1):
             engine = _engine(tmp_path / f"{domain.value}_{idx}", domain, hold=True)
@@ -139,7 +133,6 @@ def test_floor_applies_to_every_scenario(tmp_path: Path) -> None:
 
 
 def test_priming_floor_blocks_early_skip(tmp_path: Path) -> None:
-    """Verify SPACE is ignored until the read floor, and until the 60 s active epoch is protected."""
     engine = _engine(tmp_path / "read", DomainID.PEER_INFLUENCE, priming_s=8)
     engine._transition_to(EngineState.ID_INPUT)
     engine._transition_to(EngineState.BASELINE)
@@ -151,7 +144,6 @@ def test_priming_floor_blocks_early_skip(tmp_path: Path) -> None:
     assert _state(engine) == EngineState.DECISION
     engine._shutdown()
 
-    # MIST: 40 s decision + 4 s feedback leaves 16 s of priming owed to a 60 s epoch
     mist = _engine(tmp_path / "epoch", DomainID.ACADEMIC_PRESSURE, hold=True, priming_s=8, epoch_s=MIN_ACTIVE_EPOCH_S)
     mist._transition_to(EngineState.ID_INPUT)
     mist._transition_to(EngineState.BASELINE)
@@ -166,7 +158,6 @@ def test_priming_floor_blocks_early_skip(tmp_path: Path) -> None:
 
 
 def test_delay_wait_branch_enters_post_wait(tmp_path: Path) -> None:
-    """Verify only the 'request more time' option of the DELAY_WAIT scenario waits."""
     wait = _engine(tmp_path / "wait", DomainID.IMPULSIVITY_GRATIFICATION)
     _to_decision(wait, 1)
     wait._handle_input(_key(pygame.K_2))
@@ -181,7 +172,6 @@ def test_delay_wait_branch_enters_post_wait(tmp_path: Path) -> None:
 
 
 def test_post_wait_reflects_chosen_fork(tmp_path: Path) -> None:
-    """Verify the post-decision fork map lights the branch that was actually chosen."""
     engine = _engine(tmp_path, DomainID.FUTURE_UNCERTAINTY)
     _to_decision(engine, 0)
     engine._handle_input(_key(pygame.K_2))
@@ -191,7 +181,6 @@ def test_post_wait_reflects_chosen_fork(tmp_path: Path) -> None:
 
 
 def test_mist_runs_on_the_clock_and_caps_peer_figure(tmp_path: Path) -> None:
-    """Verify four answers no longer end MIST and the peer average never exceeds 100%."""
     engine = _engine(tmp_path, DomainID.ACADEMIC_PRESSURE)
     _to_decision(engine, 0)
     assert engine._mist_runner is not None
@@ -208,13 +197,11 @@ def test_mist_runs_on_the_clock_and_caps_peer_figure(tmp_path: Path) -> None:
 
 
 def test_mist_answer_position_is_not_a_fixed_cycle() -> None:
-    """Verify the correct answer no longer cycles through keys 1-2-3-4 in order."""
     positions = [p.correct_index for p in generate_math_problems(20)]
     assert positions != [i % 4 for i in range(20)]
 
 
 def test_popup_blocks_decision_keys(tmp_path: Path) -> None:
-    """Verify no choice can be committed while the briefing modal hides the options."""
     engine = _engine(tmp_path, DomainID.RULE_AMBIGUITY)
     _to_decision(engine)
     engine._handle_input(_key(pygame.K_TAB))
@@ -225,7 +212,6 @@ def test_popup_blocks_decision_keys(tmp_path: Path) -> None:
 
 
 def test_composure_requires_sustained_motion_and_cooldown(tmp_path: Path) -> None:
-    """Verify a single spike does not move the bar and sustained motion drops it once per cooldown."""
     bridge = _FakeBridge(0.2)
     engine = _engine(tmp_path, DomainID.SOCIAL_EVALUATION, bridge=bridge)
     _to_decision(engine, 0)
@@ -246,7 +232,6 @@ def test_composure_requires_sustained_motion_and_cooldown(tmp_path: Path) -> Non
 
 
 def test_composure_is_none_without_telemetry(tmp_path: Path) -> None:
-    """Verify the stub bridge never produces a live composure reading."""
     engine = _engine(tmp_path, DomainID.SOCIAL_EVALUATION)
     _to_decision(engine, 0)
     engine._update(5000)
@@ -256,7 +241,6 @@ def test_composure_is_none_without_telemetry(tmp_path: Path) -> None:
 
 
 def test_clock_anomaly_and_focus_are_logged(tmp_path: Path) -> None:
-    """Verify frame stalls and focus changes are logged, and timers freeze while unfocused (spec M3)."""
     engine = _engine(tmp_path, DomainID.RULE_AMBIGUITY)
     _to_decision(engine)
     engine._last_wall_ms = engine._now_ms()
@@ -279,7 +263,6 @@ def test_clock_anomaly_and_focus_are_logged(tmp_path: Path) -> None:
 
 
 def test_edited_subject_id_reaches_session_metadata(tmp_path: Path) -> None:
-    """Verify an ID changed on the entry screen is written to domain_order.json."""
     engine = _engine(tmp_path, DomainID.RULE_AMBIGUITY)
     engine._transition_to(EngineState.ID_INPUT)
     engine._id_input_text = "S77"
@@ -289,7 +272,6 @@ def test_edited_subject_id_reaches_session_metadata(tmp_path: Path) -> None:
 
 
 def test_effect_limits_are_vector_and_frequency_bounded() -> None:
-    """Verify jitter and vibration respect displacement and frequency limits on both axes."""
     jitter = [TextJitter().get_offset(ms) for ms in range(10000)]
     assert max(math.hypot(dx, dy) for dx, dy in jitter) <= JITTER_MAX_PX
     assert _zero_crossing_hz([p[0] for p in jitter], 10.0) <= JITTER_MAX_HZ
@@ -304,7 +286,6 @@ def test_effect_limits_are_vector_and_frequency_bounded() -> None:
 
 
 def test_text_width_guard_and_feedback_badge(screen: pygame.Surface) -> None:
-    """Verify single-line text honours max_width and the suspension badge is scenario-specific."""
     renderer = UIRenderer(screen)
     long_label = "[ DELIBERATIVE CAUTION // ADHERES TO COMPLIANT REASONING ]"
     rect = renderer._draw_text(long_label, renderer.font_mono_small, (255, 255, 255), (640, 360), center=True, max_width=410)

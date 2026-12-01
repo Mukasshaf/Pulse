@@ -1,9 +1,4 @@
-"""Canonical behavioral domains for Pulse — single source of truth across all tracks.
-
-Shared between:
-- Phase 4 Gamification Engine (Ayush)
-- Phase 1-3 ML and Hardware Pipeline (Mukasshaf)
-"""
+"""Canonical 7 behavioral domain IDs shared across the engine and ML pipeline."""
 from __future__ import annotations
 
 from enum import StrEnum
@@ -23,8 +18,6 @@ N_DOMAINS: int = len(DOMAIN_IDS)
 
 
 class DomainID(StrEnum):
-    """The 7 canonical behavioral domains in Pulse."""
-
     ACADEMIC_PRESSURE = "academic_pressure"
     PEER_INFLUENCE = "peer_influence"
     IMPULSIVITY_GRATIFICATION = "impulsivity_gratification"

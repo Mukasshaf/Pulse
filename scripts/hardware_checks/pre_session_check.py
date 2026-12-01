@@ -1,42 +1,11 @@
-"""
-pre_session_check.py — Sensor quality gate.
-
-Run immediately after strapping the subject, before the timed session begins.
-Streams ~18 seconds of live serial data in-memory (no file written) and runs
-three checks:
-
-    GSR contact    — 90th-percentile gsr_raw > 80 (starting threshold, see note)
-    PPG waveform   — ≥6 peaks detected AND all IBIs in 300–2000ms physiological range
-    IMU sanity     — median/spread sanity: max |median ACC| > 1000, not pinned at int16 limits (32767), and active spread
-
-Prints PASS / FAIL per check (not just an overall verdict) so the operator
-knows which sensor to fix.
-
-On any FAIL the operator is prompted to fix and re-check, or type 'override'
-to proceed anyway. Overrides are logged with timestamp and reason to
-outputs/logs/{subject}_override.log — never silently allowed.
-
-Exit codes:
-    0  — all checks passed, or operator explicitly overrode failures
-    1  — operator chose to abort (did not override)
-
-Usage:
-    uv run python pre_session_check.py --subject HW05
-    uv run python pre_session_check.py --subject HW05 --port /dev/ttyUSB0 --duration 18
-
-NOTE on GSR threshold:
-    The 80 ADC threshold is derived from one operator observation (bad strap
-    reads in the 0–60 range). Before relying on this for real sessions, record
-    a short clip each of a deliberate unstrapped sensor and a properly strapped
-    one, and calibrate the cutoff from that comparison — the same way
-    ACC_THRESHOLD_HW=8800.0 was derived from real resting recordings.
-"""
+"""Pre-session hardware sensor quality gate for PPG, GSR, and IMU telemetry."""
 from __future__ import annotations
 
 import argparse
+import datetime
+import json
 import sys
 import time
-import datetime
 from pathlib import Path
 
 import numpy as np
@@ -47,188 +16,203 @@ try:
 except ImportError:
     _HAS_SERIAL = False
 
-# ── Path setup ────────────────────────────────────────────────────────────────
 _ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_ROOT / "src" / "pipeline"))
 sys.path.insert(0, str(_ROOT / "src"))
 
 from preprocess import clean_bvp, detect_peaks
+from signal_quality import assess_gate, GSR_CONTACT_VERIFIED, GSR_CONTACT_UNVERIFIED, GSR_CONTACT_INVALID, PPG_CONTACT_VERIFIED
+from signal_quality_config import (
+    T2_STARTUP_DISCARD_S,
+    T8_RATE_WARN_LOW_HZ,
+    T8_RATE_WARN_HIGH_HZ,
+    G6_CONTACT_ON_S,
+    G6_CONTACT_AIR_S,
+    G6_CONTACT_DROP_MIN,
+    P1_SAT_FRAC,
+    P2_AMP_MIN,
+    P3_HR_GATE_LOW_BPM,
+    P3_HR_GATE_HIGH_BPM,
+    ACC_RAIL_VALUE,
+    ACC_RAIL_VALUE_NEG,
+    ACC_FLAT_SPREAD_MIN,
+    IMU_GRAVITY_MIN,
+)
 
-# ── Configuration ─────────────────────────────────────────────────────────────
-DEFAULT_PORT     = "/dev/ttyUSB0" if sys.platform.startswith("linux") else "COM9"
-DEFAULT_BAUD     = 115200
-DEFAULT_DURATION = 18.0   # seconds of streaming for the pre-check
-HW_FS: float     = 1000.0 / 15.0  # 66.6667 Hz
+INT16_MAX = ACC_RAIL_VALUE
+INT16_MIN = ACC_RAIL_VALUE_NEG
+IMU_MIN_SPREAD = ACC_FLAT_SPREAD_MIN
+IMU_MIN_ABS = IMU_GRAVITY_MIN
 
-# Thresholds
-GSR_P90_MIN      = 80     # 90th-percentile gsr_raw must exceed this for skin contact
-PPG_MIN_PEAKS    = 6      # minimum peaks in the 18s window for a valid waveform
-PPG_IBI_MIN_MS   = 300.0  # physiological IBI lower bound (200 BPM max)
-PPG_IBI_MAX_MS   = 2000.0 # physiological IBI upper bound (30 BPM min)
-IMU_MIN_ABS      = 1000   # at least one ACC axis absolute median must exceed this at rest (gravity)
-IMU_MIN_SPREAD   = 5.0    # minimum peak-to-peak spread on each axis to confirm sensor is alive
-INT16_MAX        = 32767  # maximum signed 16-bit integer
-INT16_MIN        = -32768 # minimum signed 16-bit integer
+DEFAULT_PORT = "/dev/ttyUSB0" if sys.platform.startswith("linux") else "COM9"
+DEFAULT_BAUD = 115200
+HW_FS: float = 1000.0 / 15.0
 
-# Firmware column order (from serial_reader.py)
 FIELD_NAMES = ["sample_idx", "timestamp_ms", "pulse_raw", "gsr_raw", "acc_x", "acc_y", "acc_z"]
 N_FIELDS = len(FIELD_NAMES)
 
 
-# ── Serial streaming ──────────────────────────────────────────────────────────
-
-def _stream_samples(port: str, baud: int, duration: float) -> list[dict]:
-    """Open serial port, collect rows for `duration` seconds, return as list of dicts."""
+def _open_port(port: str, baud: int):
     if not _HAS_SERIAL:
         raise RuntimeError("pyserial not installed — run: uv add pyserial")
+    ser = serial.Serial(port, baud, timeout=1.0)
+    if hasattr(ser, "reset_input_buffer"):
+        ser.reset_input_buffer()
+    deadline = time.monotonic() + T2_STARTUP_DISCARD_S
+    while time.monotonic() < deadline:
+        ser.readline()
+    if hasattr(ser, "reset_input_buffer"):
+        ser.reset_input_buffer()
+    return ser
 
-    samples = []
-    start = time.monotonic()
 
-    with serial.Serial(port, baud, timeout=1.0) as ser:
-        if hasattr(ser, "reset_input_buffer"):
-            ser.reset_input_buffer()
-        time.sleep(1.0)
-        if hasattr(ser, "reset_input_buffer"):
-            ser.reset_input_buffer()
-        for _ in range(5):
-            ser.readline()
+def _collect_samples(ser, duration_s: float, prompt: str = "") -> list[dict]:
+    if prompt:
+        print(f"\n  {prompt}")
+        print(f"  Collecting {duration_s:.0f}s of data...", end="", flush=True)
 
-        print(f"  Streaming from {port} for {duration:.0f}s ...", end="", flush=True)
-        while time.monotonic() - start < duration:
-            raw = ser.readline()
-            if not raw:
-                continue
-            line = raw.decode("utf-8", errors="replace").strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split(",")
-            if len(parts) != N_FIELDS:
-                continue
-            try:
-                row = {name: int(val) for name, val in zip(FIELD_NAMES, parts)}
-                samples.append(row)
-            except ValueError:
-                continue
-        print(f" collected {len(samples)} samples.")
+    samples: list[dict] = []
+    deadline = time.monotonic() + duration_s
 
+    while time.monotonic() < deadline:
+        raw = ser.readline()
+        if not raw:
+            continue
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(",")
+        if len(parts) != N_FIELDS:
+            continue
+        try:
+            row = {name: int(val) for name, val in zip(FIELD_NAMES, parts)}
+            samples.append(row)
+        except ValueError:
+            continue
+
+    if prompt:
+        print(f" {len(samples)} samples collected.")
     return samples
 
 
-# ── Individual checks ─────────────────────────────────────────────────────────
+def check_stream(samples: list[dict], duration_s: float) -> tuple[bool, str]:
+    if not samples:
+        return False, "FAIL  no samples received"
 
-def check_gsr(samples: list[dict]) -> tuple[bool, str]:
-    """GSR skin-contact check: 90th-percentile gsr_raw > GSR_P90_MIN."""
-    vals = np.array([s["gsr_raw"] for s in samples], dtype=float)
-    p90  = float(np.percentile(vals, 90))
-    ok   = p90 > GSR_P90_MIN
-    if ok:
-        return True, f"PASS  gsr_raw p90={p90:.0f}  (threshold > {GSR_P90_MIN})"
-    else:
+    rate = len(samples) / duration_s
+    if rate < T8_RATE_WARN_LOW_HZ:
         return False, (
-            f"FAIL  gsr_raw p90={p90:.0f}  (threshold > {GSR_P90_MIN})\n"
-            "       → Re-check electrodes on middle and ring fingers."
+            f"FAIL  rate {rate:.1f} Hz < {T8_RATE_WARN_LOW_HZ:.0f} Hz — "
+            "check firmware and USB connection"
+        )
+    if rate > T8_RATE_WARN_HIGH_HZ:
+        return False, (
+            f"FAIL  rate {rate:.1f} Hz > {T8_RATE_WARN_HIGH_HZ:.0f} Hz — unexpected"
         )
 
+    gsr_arr = np.array([s["gsr_raw"] for s in samples], dtype=float)
+    ppg_arr = np.array([s["pulse_raw"] for s in samples], dtype=float)
+    gsr_rail = float(np.mean((gsr_arr <= 0) | (gsr_arr >= 4095)))
+    ppg_rail = float(np.mean((ppg_arr <= 0) | (ppg_arr >= 4095)))
 
-def check_ppg(samples: list[dict]) -> tuple[bool, str]:
-    """PPG waveform check: ≥PPG_MIN_PEAKS peaks and all IBIs in physiological range."""
-    bvp = np.array([s["pulse_raw"] for s in samples], dtype=float)
-    try:
-        bvp_clean = clean_bvp(bvp, fs=HW_FS)
-        result    = detect_peaks(bvp_clean, fs=HW_FS)
-    except Exception as exc:
-        return False, f"FAIL  PPG processing error: {exc}"
+    if gsr_rail >= P1_SAT_FRAC:
+        return False, f"FAIL  GSR rail fraction {gsr_rail:.1%} — check GSR module wiring"
+    if ppg_rail >= P1_SAT_FRAC:
+        return False, f"FAIL  PPG rail fraction {ppg_rail:.1%} — check PPG sensor"
 
-    n_peaks = len(result["peaks"])
-    ibi_ms  = result["ibi_ms"]
-
-    if n_peaks < PPG_MIN_PEAKS:
-        return False, (
-            f"FAIL  Only {n_peaks} peaks detected in {len(samples)/HW_FS:.0f}s window "
-            f"(need ≥ {PPG_MIN_PEAKS})\n"
-            "       → Check finger strap tension and sensor placement on the index finger."
-        )
-
-    if len(ibi_ms) > 0:
-        out_of_range = np.sum((ibi_ms < PPG_IBI_MIN_MS) | (ibi_ms > PPG_IBI_MAX_MS))
-        frac = out_of_range / len(ibi_ms)
-        if frac > 0.30:   # >30% IBIs outside physiological range = bad signal
-            return False, (
-                f"FAIL  {out_of_range}/{len(ibi_ms)} IBIs outside {PPG_IBI_MIN_MS:.0f}–{PPG_IBI_MAX_MS:.0f}ms "
-                f"range ({frac:.0%} bad)\n"
-                "       → Check finger strap tension and sensor placement on the index finger."
-            )
-
-    mean_hr = result["mean_hr"]
-    return True, (
-        f"PASS  {n_peaks} peaks detected  mean HR={mean_hr:.1f} BPM  "
-        f"({len(ibi_ms)} valid IBIs)"
-    )
+    return True, f"PASS  {rate:.1f} Hz, {len(samples)} valid rows, no rails"
 
 
 def check_imu(samples: list[dict]) -> tuple[bool, str]:
-    """
-    IMU sanity check: verifies MPU6050 connectivity, valid non-pinned values,
-    and physiological/physical variation over the window.
-    """
     if not samples:
-        return False, "FAIL  No samples collected."
+        return False, "FAIL  no samples collected"
 
     ax = np.array([s["acc_x"] for s in samples], dtype=float)
     ay = np.array([s["acc_y"] for s in samples], dtype=float)
     az = np.array([s["acc_z"] for s in samples], dtype=float)
 
+    for name, arr in [("x", ax), ("y", ay), ("z", az)]:
+        if np.any(arr >= ACC_RAIL_VALUE) or np.any(arr <= ACC_RAIL_VALUE_NEG):
+            return False, (
+                f"FAIL  ACC-{name} pinned at int16 rail (±{ACC_RAIL_VALUE}) — "
+                "check MPU6050 wiring (I2C bus error)"
+            )
+
+    for name, arr in [("x", ax), ("y", ay), ("z", az)]:
+        spread = float(np.ptp(arr))
+        if spread < ACC_FLAT_SPREAD_MIN:
+            return False, (
+                f"FAIL  ACC-{name} spread {spread:.1f} < {ACC_FLAT_SPREAD_MIN:.0f} "
+                "(flatlined sensor, no variation — check MPU6050 connection)"
+            )
+
     med_x = float(np.median(ax))
     med_y = float(np.median(ay))
     med_z = float(np.median(az))
-
-    spread_x = float(np.ptp(ax))
-    spread_y = float(np.ptp(ay))
-    spread_z = float(np.ptp(az))
-
-    # 1. Pinned at int16 rail check (e.g. S09 passing with 32767 on an open/saturated bus)
-    pinned = (
-        abs(med_x) >= INT16_MAX or abs(med_y) >= INT16_MAX or abs(med_z) >= INT16_MAX
-        or np.any(ax >= INT16_MAX) or np.any(ay >= INT16_MAX) or np.any(az >= INT16_MAX)
-        or np.any(ax <= INT16_MIN) or np.any(ay <= INT16_MIN) or np.any(az <= INT16_MIN)
-    )
-    if pinned:
-        max_val = int(max(np.max(np.abs(ax)), np.max(np.abs(ay)), np.max(np.abs(az))))
+    max_med = max(abs(med_x), abs(med_y), abs(med_z))
+    if max_med <= IMU_GRAVITY_MIN:
         return False, (
-            f"FAIL  IMU values pinned at int16 rail (max |ACC| = {max_val}, limit = {INT16_MAX})\n"
-            "       → Sensor saturated or I2C bus error — check MPU6050 wiring."
+            f"FAIL  max |median ACC| {max_med:.0f} ≤ {IMU_GRAVITY_MIN:.0f} — "
+            "gravity not detected (check MPU6050 wiring GPIO21/22)"
         )
 
-    # 2. Spread / variation check (must not be flatlined / dead sensor)
-    min_spread = min(spread_x, spread_y, spread_z)
-    if min_spread < IMU_MIN_SPREAD:
-        return False, (
-            f"FAIL  IMU has no variation (spreads: x={spread_x:.0f}, y={spread_y:.0f}, z={spread_z:.0f}, "
-            f"min required >= {IMU_MIN_SPREAD:.0f})\n"
-            "       → Sensor frozen or flatlined — check MPU6050 connection."
-        )
-
-    # 3. Connectivity check: at rest, earth gravity (~16384 LSB) must register on at least one axis
-    max_median_abs = max(abs(med_x), abs(med_y), abs(med_z))
-    if max_median_abs <= IMU_MIN_ABS:
-        return False, (
-            f"FAIL  max |median ACC| = {max_median_abs:.0f}  (threshold > {IMU_MIN_ABS})\n"
-            "       → MPU6050 not responding as expected — check I2C wiring (GPIO21/22)."
-        )
-
+    spread_x, spread_y, spread_z = float(np.ptp(ax)), float(np.ptp(ay)), float(np.ptp(az))
     return True, (
         f"PASS  med=({med_x:.0f}, {med_y:.0f}, {med_z:.0f})  "
         f"spread=({spread_x:.0f}, {spread_y:.0f}, {spread_z:.0f})  "
-        f"max |med|={max_median_abs:.0f}"
+        f"max|med|={max_med:.0f}"
     )
 
 
-# ── Override logging ──────────────────────────────────────────────────────────
+def check_ppg(samples: list[dict]) -> tuple[bool, str, float, float]:
+    if not samples:
+        return False, "FAIL  no samples collected", 0.0, float("nan")
+
+    ppg_arr = np.array([s["pulse_raw"] for s in samples], dtype=float)
+
+    sat_frac = float(np.mean((ppg_arr <= 0) | (ppg_arr >= 4095)))
+    if sat_frac >= P1_SAT_FRAC:
+        return False, (
+            f"FAIL  PPG saturation {sat_frac:.1%} — reduce finger pressure or check sensor"
+        ), 0.0, float("nan")
+
+    try:
+        bvp_clean = clean_bvp(ppg_arr, fs=HW_FS)
+        amp = float(np.percentile(np.abs(bvp_clean), 95) - np.percentile(np.abs(bvp_clean), 5))
+    except Exception as exc:
+        return False, f"FAIL  PPG processing error: {exc}", 0.0, float("nan")
+
+    if amp < P2_AMP_MIN:
+        return False, (
+            f"FAIL  PPG amplitude {amp:.1f} < {P2_AMP_MIN:.0f} — "
+            "re-press finger firmly on sensor"
+        ), amp, float("nan")
+
+    try:
+        peaks_result = detect_peaks(bvp_clean, fs=HW_FS)
+        mean_hr = peaks_result.get("mean_hr", float("nan"))
+    except Exception as exc:
+        return False, f"FAIL  PPG peak detection error: {exc}", amp, float("nan")
+
+    if np.isnan(mean_hr):
+        return False, (
+            f"FAIL  could not detect heart rate — re-press finger on sensor"
+        ), amp, float("nan")
+
+    if mean_hr < P3_HR_GATE_LOW_BPM or mean_hr > P3_HR_GATE_HIGH_BPM:
+        return False, (
+            f"FAIL  HR {mean_hr:.1f} BPM outside gate range "
+            f"[{P3_HR_GATE_LOW_BPM:.0f}–{P3_HR_GATE_HIGH_BPM:.0f}] — "
+            "check sensor placement"
+        ), amp, mean_hr
+
+    return True, (
+        f"PASS  amplitude {amp:.1f}  HR {mean_hr:.1f} BPM"
+    ), amp, mean_hr
+
 
 def _log_override(subject: str, failed_checks: list[str], reason: str) -> None:
-    """Append an override record to outputs/logs/{subject}_override.log."""
-    log_dir = Path("outputs/logs")
+    log_dir = _ROOT / "outputs" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"{subject}_override.log"
     ts = datetime.datetime.now().isoformat(timespec="seconds")
@@ -241,90 +225,185 @@ def _log_override(subject: str, failed_checks: list[str], reason: str) -> None:
     print(f"  Override logged -> {log_path}")
 
 
-# ── Main check loop ───────────────────────────────────────────────────────────
+def _write_gate_json(subject: str, result: dict) -> Path:
+    gate_dir = _ROOT / "outputs" / "quality"
+    gate_dir.mkdir(parents=True, exist_ok=True)
+    gate_path = gate_dir / f"{subject}_gate.json"
+    with open(gate_path, "w", encoding="utf-8") as fh:
+        json.dump(result, fh, indent=2)
+    return gate_path
 
-def run_checks(subject: str, port: str, baud: int, duration: float) -> int:
-    """
-    Stream, run checks, print results, handle re-check / override loop.
-    Returns 0 on pass or override, 1 on abort.
-    """
+
+def run_checks(subject: str, port: str, baud: int) -> int:
+    ppg_override_used = False
+
     while True:
-        try:
-            samples = _stream_samples(port, baud, duration)
-        except Exception as exc:
-            print(f"\nERROR: Could not open serial port {port}: {exc}")
-            print("       Check the port number and that the ESP32 is connected.")
-            resp = input("  Type 'retry' to try again, or press Enter to abort: ").strip().lower()
-            if resp == "retry":
-                continue
-            return 1
-
-        if len(samples) < 50:
-            print(f"\nERROR: Only {len(samples)} samples received — expected ~{duration * HW_FS:.0f}.")
-            print("       Firmware may not be running. Check Arduino IDE serial monitor.")
-            resp = input("  Type 'retry' to try again, or press Enter to abort: ").strip().lower()
-            if resp == "retry":
-                continue
-            return 1
-
-        print(f"\n{'─'*55}")
+        print(f"\n{'─'*58}")
         print(f"  Pre-Session Sensor Check — Subject: {subject}")
-        print(f"{'─'*55}")
+        print(f"  Port: {port}  Baud: {baud}")
+        print(f"{'─'*58}")
 
-        checks = [
-            ("GSR contact",  check_gsr),
-            ("PPG waveform", check_ppg),
-            ("IMU sanity",   check_imu),
-        ]
+        try:
+            ser = _open_port(port, baud)
+        except Exception as exc:
+            print(f"\n  ERROR: Could not open {port}: {exc}")
+            resp = input("  [R]etry  [A]bort: ").strip().lower()
+            if resp == "r":
+                continue
+            return 1
+
+        gate_result = {
+            "gsr_contact": "UNVERIFIED",
+            "ppg_contact": "INVALID",
+            "acc_ok": False,
+            "stream_ok": False,
+            "contact_drop_pct": 0.0,
+            "gsr_air_median": 0.0,
+            "gsr_on_median": 0.0,
+            "ppg_amplitude": 0.0,
+            "ppg_hr": float("nan"),
+            "override_reason": "",
+            "overridden": False,
+        }
 
         failed: list[str] = []
-        for name, fn in checks:
-            ok, msg = fn(samples)
-            prefix = "✓" if ok else "✗"
-            print(f"  {prefix}  {name:15s} — {msg}")
-            if not ok:
-                failed.append(name)
+        results_table: list[tuple[bool, str, str]] = []
 
-        print(f"{'─'*55}")
+        with ser:
+            print("\n  Step 1/4: Stream check (5s)")
+            stream_samples = _collect_samples(ser, 5.0)
+            stream_ok, stream_msg = check_stream(stream_samples, 5.0)
+            results_table.append((stream_ok, "Stream", stream_msg))
+            gate_result["stream_ok"] = stream_ok
+            if not stream_ok:
+                failed.append("Stream")
+
+            print("  Step 2/4: IMU check")
+            imu_ok, imu_msg = check_imu(stream_samples)
+            results_table.append((imu_ok, "IMU", imu_msg))
+            gate_result["acc_ok"] = imu_ok
+            if not imu_ok:
+                failed.append("IMU")
+
+            ppg_samples = _collect_samples(
+                ser, 15.0,
+                prompt="Place your finger on the PPG sensor and hold still"
+            )
+            ppg_ok, ppg_msg, ppg_amp, ppg_hr = check_ppg(ppg_samples)
+            results_table.append((ppg_ok, "PPG", ppg_msg))
+            gate_result["ppg_amplitude"] = round(ppg_amp, 1)
+            gate_result["ppg_hr"] = round(ppg_hr, 1) if not (isinstance(ppg_hr, float) and ppg_hr != ppg_hr) else None
+            if ppg_ok:
+                gate_result["ppg_contact"] = "VERIFIED"
+            if not ppg_ok:
+                failed.append("PPG")
+
+            on_samples_list = _collect_samples(
+                ser, G6_CONTACT_ON_S,
+                prompt=f"Place BOTH fingers on the electrode pads and hold still ({G6_CONTACT_ON_S:.0f}s)"
+            )
+            air_samples_list = _collect_samples(
+                ser, G6_CONTACT_AIR_S,
+                prompt=f"Lift fingers — pads in AIR, don't touch anything ({G6_CONTACT_AIR_S:.0f}s)"
+            )
+            print("\n  Put fingers back on the same spot — this is the settle period.")
+            _collect_samples(ser, 5.0)
+
+        on_arr  = np.array([s["gsr_raw"] for s in on_samples_list], dtype=np.int32)  if on_samples_list else np.array([], dtype=np.int32)
+        air_arr = np.array([s["gsr_raw"] for s in air_samples_list], dtype=np.int32) if air_samples_list else np.array([], dtype=np.int32)
+        ppg_arr = np.array([s["pulse_raw"] for s in ppg_samples], dtype=np.int32)    if ppg_samples else np.array([], dtype=np.int32)
+        acc_arr = np.column_stack([
+            [s["acc_x"] for s in stream_samples],
+            [s["acc_y"] for s in stream_samples],
+            [s["acc_z"] for s in stream_samples],
+        ]).astype(np.int32) if stream_samples else np.zeros((0, 3), dtype=np.int32)
+
+        gate = assess_gate(on_arr, air_arr, ppg_arr, acc_arr, fs=HW_FS)
+        gate_result["gsr_contact"]     = gate.gsr_contact
+        gate_result["contact_drop_pct"] = round(gate.contact_drop_pct, 3)
+        gate_result["gsr_air_median"]  = round(gate.gsr_air_median, 1)
+        gate_result["gsr_on_median"]   = round(gate.gsr_on_median, 1)
+
+        gsr_symbol = "✓" if gate.gsr_contact == GSR_CONTACT_VERIFIED else "✗"
+        gsr_state_str = gate.gsr_contact
+        gsr_msg = f"{gsr_state_str}  {gate.gsr_reason}"
+        gsr_ok = (gate.gsr_contact == GSR_CONTACT_VERIFIED)
+        results_table.append((gsr_ok, "GSR contact", gsr_msg))
+        if not gsr_ok:
+            failed.append("GSR contact")
+
+        print(f"\n{'─'*58}")
+        print(f"  Results")
+        print(f"{'─'*58}")
+        for ok, name, msg in results_table:
+            sym = "✓" if ok else "✗"
+            print(f"  {sym}  {name:<15}  {msg}")
+        print(f"{'─'*58}")
 
         if not failed:
-            print("  ✓  All checks passed. Proceed with session.\n")
+            print("\n  ✓  All checks passed. Ready to begin session.\n")
+            _write_gate_json(subject, gate_result)
             return 0
 
         print(f"\n  ✗  {len(failed)} check(s) failed: {', '.join(failed)}")
-        print("     Fix the sensor(s), then choose an option:")
-        print("     [Enter]    — re-check after adjustment")
-        print("     'override' — log and proceed anyway (e.g., confirmed low GSR responder)")
-        print("     'abort'    — stop and do not proceed")
+        print()
+        print("  Operator options:")
+        print("  [R] Retry the check from the beginning")
 
-        resp = input("  Choice: ").strip().lower()
+        can_proceed = False
+        only_gsr_failed = all(f == "GSR contact" for f in failed)
+        ppg_failed = "PPG" in failed
 
-        if resp == "override":
-            reason = input("  Brief reason for override (will be logged): ").strip()
+        if only_gsr_failed or (ppg_failed and not ppg_override_used):
+            print("  [P] Proceed degraded — log reason and continue with caveats")
+            can_proceed = True
+
+        print("  [A] Abort session")
+        print()
+
+        resp = input("  Choice [R/P/A]: ").strip().lower()
+
+        if resp == "r":
+            print("\n  Re-running checks...\n")
+            continue
+        elif resp == "p" and can_proceed:
+            if ppg_failed:
+                ppg_override_used = True
+
+            reason = input("  Brief reason for proceeding (will be logged): ").strip()
             if not reason:
                 reason = "no reason given"
-            _log_override(subject, failed, reason)
-            print(f"  Override accepted. Proceeding with {len(failed)} check(s) bypassed.\n")
-            return 0
 
-        elif resp == "abort":
-            print("  Aborted. Session not started.\n")
+            _log_override(subject, failed, reason)
+            gate_result["override_reason"] = reason
+            gate_result["overridden"] = True
+            _write_gate_json(subject, gate_result)
+
+            print(f"\n  Proceeding with caveats: {', '.join(failed)}")
+            if "GSR contact" in failed:
+                print("  ⚠  GSR contact UNVERIFIED — verdict capped at ACCEPTED WITH LIMITS")
+                print("     Charts will be watermarked GSR UNVERIFIED")
+            if ppg_failed:
+                print("  ⚠  PPG check failed — session data may be unreliable")
+            print()
+            return 0
+        elif resp == "a":
+            print("\n  Aborted. Session not started.\n")
             return 1
 
-        # anything else (including blank Enter) → re-check
-        print("  Re-running checks...\n")
+        else:
+            print("  Invalid choice — retrying checks...\n")
+            continue
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Pulse pre-session sensor quality check")
-    parser.add_argument("--subject",  required=True, help="Subject ID (e.g. HW05)")
-    parser.add_argument("--port",     default=DEFAULT_PORT, help="Serial port (default: COM9 or /dev/ttyUSB0)")
-    parser.add_argument("--baud",     default=DEFAULT_BAUD, type=int)
-    parser.add_argument("--duration", default=DEFAULT_DURATION, type=float,
-                        help="Streaming duration in seconds (default: 18)")
+    parser = argparse.ArgumentParser(description="Pulse pre-session sensor quality gate")
+    parser.add_argument("--subject", required=True, help="Subject ID (e.g. S10)")
+    parser.add_argument("--port",    default=DEFAULT_PORT, help="Serial port")
+    parser.add_argument("--baud",    default=DEFAULT_BAUD, type=int)
     args = parser.parse_args()
 
-    sys.exit(run_checks(args.subject, args.port, args.baud, args.duration))
+    sys.exit(run_checks(args.subject, args.port, args.baud))
 
 
 if __name__ == "__main__":

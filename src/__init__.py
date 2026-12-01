@@ -1,1 +1,1 @@
-# Top-level source package
+"""Top-level source package."""

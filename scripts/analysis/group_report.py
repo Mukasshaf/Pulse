@@ -1,14 +1,4 @@
-"""
-group_report.py — Multi-subject domain activation group comparison.
-
-Reads every outputs/features/domain/*_domain_features.csv present at run time
-(any N), reconstructs the results dict, and produces the multi-subject
-comparison radar chart + summary CSV.
-
-Run this manually at any N (e.g., N=3 pilot, N=15 Phase 6):
-    uv run python group_report.py
-    uv run python group_report.py --features-dir outputs/features/domain --out-dir outputs/group
-"""
+"""Multi-subject domain activation group comparison and summary report."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +8,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# ── Path setup ────────────────────────────────────────────────────────────────
 _ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_ROOT / "src" / "pipeline"))
 sys.path.insert(0, str(_ROOT / "src"))
@@ -31,12 +20,6 @@ from per_subject_features import (
 
 
 def load_domain_features_csv(csv_path: Path) -> tuple[str, dict]:
-    """
-    Read a per-subject domain features CSV (produced by save_domain_features_csv)
-    and reconstruct the results dict that plot_group_radar() expects.
-
-    Returns: (subject_id, results_dict)
-    """
     df = pd.read_csv(csv_path)
     if df.empty or "subject" not in df.columns:
         raise ValueError(f"Invalid domain features CSV: {csv_path}")
@@ -73,7 +56,6 @@ def save_group_summary_csv(
     subjects: list[str],
     out_path: Path,
 ) -> None:
-    """Write a consolidated group-level summary CSV."""
     from per_subject_features import DOMAIN_IDS, FEATURE_COLS
     records = []
     for sid in subjects:

@@ -1,17 +1,4 @@
-"""
-plot_roc_curves.py — Generate publication-grade ROC curves for GPAMS.
-
-Generates:
-  1. outputs/plots/roc_wesad_benchmark.png:
-     Model comparison ROC curves (Random Forest vs KNN vs SVM) on WESAD (N=15 subjects, LOSO CV).
-  2. outputs/plots/roc_hardware_loso.png:
-     Hardware LOSO CV ROC curves across live subjects (HW01–HW04), showing individual folds and Mean ROC.
-  3. outputs/plots/roc_combined.png:
-     Side-by-side 2-panel presentation slide figure.
-
-Usage:
-    uv run python plot_roc_curves.py
-"""
+"""Generate LOSO ROC curve plots for classifier evaluation."""
 import sys
 import os
 from pathlib import Path
@@ -37,23 +24,19 @@ def generate_roc_curves():
     out_dir = Path("outputs/plots")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # -------------------------------------------------------------
-    # 1. WESAD Dataset (N=15) - LOSO Cross-Validation
-    # -------------------------------------------------------------
     print("Loading WESAD normalized feature datasets...")
     wesad_files = sorted(Path("outputs/features").glob("S*_norm.csv"))
     if not wesad_files:
         raise FileNotFoundError("No WESAD feature files found in outputs/features/")
-    
+
     df_wesad = pd.concat([pd.read_csv(f) for f in wesad_files], ignore_index=True)
     df_wesad = df_wesad[df_wesad["label"].isin([1, 2])].copy()
     X_w = df_wesad[FEATURE_COLS].values
-    y_w = (df_wesad["label"].values == 2).astype(int)  # 0: Baseline, 1: Stress
+    y_w = (df_wesad["label"].values == 2).astype(int)
     groups_w = df_wesad["sid"].values
 
     logo = LeaveOneGroupOut()
 
-    # Models to compare
     models = {
         "Random Forest (Production)": RandomForestClassifier(
             n_estimators=75, max_leaf_nodes=9, min_samples_split=5, random_state=42
@@ -69,15 +52,12 @@ def generate_roc_curves():
         for train_idx, test_idx in logo.split(X_w, y_w, groups_w):
             clf.fit(X_w[train_idx], y_w[train_idx])
             y_prob[test_idx] = clf.predict_proba(X_w[test_idx])[:, 1]
-        
+
         fpr, tpr, _ = roc_curve(y_w, y_prob)
         roc_auc = auc(fpr, tpr)
         wesad_roc_data[name] = {"fpr": fpr, "tpr": tpr, "auc": roc_auc}
         print(f"  {name:30s} -> AUC = {roc_auc:.4f}")
 
-    # -------------------------------------------------------------
-    # 2. Hardware Dataset (N=4) - LOSO Cross-Validation
-    # -------------------------------------------------------------
     print("\nLoading Hardware Phase 3.1 feature datasets...")
     hw_files = sorted(Path("outputs/features/hw").glob("labeled_*_hw.csv"))
     if not hw_files:
@@ -103,7 +83,6 @@ def generate_roc_curves():
         probs = rf_hw.predict_proba(X_hw[test_idx])[:, 1]
         y_prob_hw[test_idx] = probs
 
-        # Per-fold ROC (if both classes present in fold)
         if len(np.unique(y_hw[test_idx])) > 1:
             f_fpr, f_tpr, _ = roc_curve(y_hw[test_idx], probs)
             f_auc = auc(f_fpr, f_tpr)
@@ -116,9 +95,6 @@ def generate_roc_curves():
     auc_hw_agg = auc(fpr_hw_agg, tpr_hw_agg)
     print(f"  Aggregate Hardware LOSO -> AUC = {auc_hw_agg:.4f}")
 
-    # -------------------------------------------------------------
-    # Plot 1: WESAD Benchmark Standalone
-    # -------------------------------------------------------------
     plt.figure(figsize=(7, 6))
     colors = {"Random Forest (Production)": "#1f77b4", "KNN (k=5)": "#2ca02c", "SVM (RBF Kernel)": "#d62728"}
     for name, data in wesad_roc_data.items():
@@ -139,16 +115,13 @@ def generate_roc_curves():
     plt.close()
     print("  Saved: outputs/plots/roc_wesad_benchmark.png")
 
-    # -------------------------------------------------------------
-    # Plot 2: Hardware LOSO Standalone
-    # -------------------------------------------------------------
     plt.figure(figsize=(7, 6))
     fold_colors = ["#9467bd", "#8c564b", "#e377c2", "#17becf"]
     for idx, (sid, data) in enumerate(hw_fold_roc.items()):
         plt.plot(data["fpr"], data["tpr"], linestyle="--", alpha=0.7,
                  color=fold_colors[idx % len(fold_colors)],
                  label=f"Fold {sid} (AUC = {data['auc']:.3f})")
-    
+
     plt.plot(fpr_hw_agg, tpr_hw_agg, color="#d62728", linewidth=2.8,
              label=f"Aggregate HW LOSO (AUC = {auc_hw_agg:.3f})")
     plt.plot([0, 1], [0, 1], "k:", alpha=0.6, label="Chance Level (AUC = 0.500)")
@@ -164,12 +137,8 @@ def generate_roc_curves():
     plt.close()
     print("  Saved: outputs/plots/roc_hardware_loso.png")
 
-    # -------------------------------------------------------------
-    # Plot 3: Combined 2-Panel Slide Figure
-    # -------------------------------------------------------------
     fig, axes = plt.subplots(1, 2, figsize=(14, 6))
 
-    # Panel A: WESAD
     ax = axes[0]
     for name, data in wesad_roc_data.items():
         lw = 2.5 if "Random Forest" in name else 1.8
@@ -185,7 +154,6 @@ def generate_roc_curves():
     ax.legend(loc="lower right", fontsize=8.5, framealpha=0.9)
     ax.grid(True, alpha=0.3)
 
-    # Panel B: Hardware
     ax = axes[1]
     for idx, (sid, data) in enumerate(hw_fold_roc.items()):
         ax.plot(data["fpr"], data["tpr"], linestyle="--", alpha=0.7,

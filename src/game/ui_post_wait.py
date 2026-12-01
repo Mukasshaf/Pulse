@@ -13,21 +13,13 @@ from src.game.skins.document_workspace import DocumentWorkspaceSkin
 from src.game.skins.fork_map import ForkMapSkin
 from src.game.skins.notification_stack import NotificationStackSkin
 
-# Words in a scenario's post_wait_text that identify which skin's wait scene to draw
 DOCUMENT_CUES = ("reviewing", "changes")
 FORK_CUES = ("synthesizing", "projections", "crossroads", "selection")
 NOTIFICATION_CUES = ("recalculating", "parameters", "assessment")
 
 
 class UIPostWait(DocumentWorkspaceSkin, ForkMapSkin, NotificationStackSkin):
-    """Renders the uninformative waiting phase between a committed choice and its consequence.
-
-    Each wait redraws the scene the participant just left, so the world does not change under
-    them. A wait screen never states how long it lasts or that information is being withheld.
-    """
-
     def draw_post_wait(self, text: str, elapsed_fraction: float) -> None:
-        """Render delay wait screen for Future Uncertainty and Impulsivity domains."""
         self.screen.fill(COLOR_BG)
         lowered = text.lower()
         if any(cue in lowered for cue in DOCUMENT_CUES):
@@ -40,7 +32,6 @@ class UIPostWait(DocumentWorkspaceSkin, ForkMapSkin, NotificationStackSkin):
             self._draw_post_wait_default(text, elapsed_fraction)
 
     def _draw_post_wait_default(self, text: str, elapsed_fraction: float) -> None:
-        """Render the plain wait card used when no skin owns the wait."""
         card = pygame.Rect(self.width // 2 - 300, self.height // 2 - 90, 600, 180)
         self._draw_card(card, COLOR_HAIRLINE_SUBTLE)
         self._draw_spinner((card.left + 60, card.centery), 20, elapsed_fraction * 5.0)

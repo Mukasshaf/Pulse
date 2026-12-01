@@ -26,8 +26,6 @@ from src.game.constants import (
 
 @dataclass(frozen=True)
 class Option:
-    """A response option presented to the participant."""
-
     key: int
     text: str
     consequence_text: str
@@ -36,8 +34,6 @@ class Option:
 
 @dataclass(frozen=True)
 class MathProblem:
-    """An arithmetic problem utilized in MIST scenarios."""
-
     question_text: str
     options: list[int]
     correct_index: int
@@ -45,8 +41,6 @@ class MathProblem:
 
 @dataclass(frozen=True)
 class BARTConfig:
-    """Configuration parameters for BART balloon pump escalation."""
-
     initial_value: int
     increment_per_pump: int
     burst_probability_base: float
@@ -56,8 +50,6 @@ class BARTConfig:
 
 @dataclass(frozen=True)
 class RewardAccumulatorConfig:
-    """Configuration parameters for continuous reward accumulation."""
-
     initial_value: int
     growth_rate: float
     collapse_time_range: tuple[int, int]
@@ -66,8 +58,6 @@ class RewardAccumulatorConfig:
 
 @dataclass(frozen=True)
 class Scenario:
-    """Specification of an interactive experiment scenario."""
-
     id: str
     domain_id: DomainID
     title: str
@@ -94,15 +84,12 @@ class Scenario:
 
 @dataclass(frozen=True)
 class Domain:
-    """A behavioral domain containing exactly two scenarios."""
-
     id: DomainID
     name: str
     scenarios: tuple[Scenario, Scenario]
 
 
 def generate_math_problems(count: int = 4, difficulty: str = "medium") -> list[MathProblem]:
-    """Generate arithmetic problems for the MIST scenario."""
     problems: list[MathProblem] = []
     rng = random.Random(101)
     low, high = (10, 89) if difficulty == "easy" else ((1000, 4999) if difficulty == "hard" else (100, 499))
@@ -126,7 +113,6 @@ def generate_math_problems(count: int = 4, difficulty: str = "medium") -> list[M
 
 
 def _build_academic_pressure() -> Domain:
-    """Build the Academic Performance Pressure domain."""
     conseq_b = "Your statement has been submitted to the committee. Their decision will be communicated to you separately."
     s_a = Scenario(
         id="academic_pressure_a",
@@ -164,7 +150,6 @@ def _build_academic_pressure() -> Domain:
 
 
 def _build_peer_influence() -> Domain:
-    """Build the Peer Influence & Social Conformity domain."""
     s_a = Scenario(
         id="peer_influence_a",
         domain_id=DomainID.PEER_INFLUENCE,
@@ -202,7 +187,6 @@ def _build_peer_influence() -> Domain:
 
 
 def _build_impulsivity_gratification() -> Domain:
-    """Build the Impulsivity vs. Delayed Gratification domain."""
     r_cfg = RewardAccumulatorConfig(REWARD_INITIAL_VALUE, REWARD_GROWTH_RATE, REWARD_COLLAPSE_RANGE, REWARD_MAX_DISPLAY)
     s_a = Scenario(
         id="impulsivity_gratification_a",
@@ -241,7 +225,6 @@ def _build_impulsivity_gratification() -> Domain:
 
 
 def _build_risk_reward() -> Domain:
-    """Build the Risk-Reward Tradeoff domain."""
     b_cfg = BARTConfig(BART_INITIAL_VALUE, BART_INCREMENT, BART_BURST_PROB_BASE, BART_BURST_PROB_INCREMENT, BART_MAX_PUMPS)
     s_a = Scenario(
         id="risk_reward_a",
@@ -278,7 +261,6 @@ def _build_risk_reward() -> Domain:
 
 
 def _build_rule_ambiguity() -> Domain:
-    """Build the Rule-Boundary Ambiguity domain."""
     s_a = Scenario(
         id="rule_ambiguity_a",
         domain_id=DomainID.RULE_AMBIGUITY,
@@ -318,7 +300,6 @@ def _build_rule_ambiguity() -> Domain:
 
 
 def _build_future_uncertainty() -> Domain:
-    """Build the Future Uncertainty domain."""
     rec_conseq = "Your selection has been recorded. Outcome details will be provided at the end of the evaluation."
     flag_conseq = "Assessment updated. Your response pattern has been flagged for secondary review."
     s_a = Scenario(
@@ -364,7 +345,6 @@ def _build_future_uncertainty() -> Domain:
 
 
 def _build_social_evaluation() -> Domain:
-    """Build the Social Evaluation & Authority Response domain."""
     panel_conseq = "The panel has recorded your response. Composure analysis: recorded. Final evaluation pending."
     crit_conseq = "Your response has been logged. Updated assessment: Under continued review."
     s_a = Scenario(
@@ -408,7 +388,6 @@ def _build_social_evaluation() -> Domain:
 
 
 def build_domain_registry() -> list[Domain]:
-    """Construct and return the complete list of 7 Domains with 14 Scenarios."""
     return [
         _build_academic_pressure(),
         _build_peer_influence(),
@@ -421,7 +400,6 @@ def build_domain_registry() -> list[Domain]:
 
 
 def get_domain_by_id(registry: list[Domain], domain_id: DomainID) -> Domain:
-    """Lookup a domain by ID. Raise DomainNotFoundError if missing."""
     for domain in registry:
         if domain.id == domain_id:
             return domain

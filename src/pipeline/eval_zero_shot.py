@@ -1,2 +1,2 @@
-"""[Mukasshaf Track] Pulse Pipeline module: eval_zero_shot.py"""
+"""Zero-shot hardware evaluation placeholder module."""
 from __future__ import annotations
